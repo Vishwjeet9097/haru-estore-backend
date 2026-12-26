@@ -1,5 +1,7 @@
 <?php
 
+$razorpayMode = strtolower(trim((string) env('RAZORPAY_MODE', 'test'))) === 'live' ? 'live' : 'test';
+
 return [
     'frontend_url' => env('FRONTEND_URL', 'http://localhost:3000'),
     'cors_allowed_origins' => env('CORS_ALLOWED_ORIGINS', ''),
@@ -7,9 +9,16 @@ return [
     'demo_bypass_email' => env('DEMO_BYPASS_EMAIL', 'demo@harupaper.in'),
     'admin_passcode' => env('ADMIN_PASSCODE'),
     'razorpay' => [
-        'key_id' => env('RAZORPAY_KEY_ID'),
-        'key_secret' => env('RAZORPAY_KEY_SECRET'),
-        'webhook_secret' => env('RAZORPAY_WEBHOOK_SECRET'),
+        'mode' => $razorpayMode,
+        'key_id' => $razorpayMode === 'live'
+            ? (env('RAZORPAY_LIVE_KEY_ID') ?: env('RAZORPAY_KEY_ID'))
+            : (env('RAZORPAY_TEST_KEY_ID') ?: env('RAZORPAY_KEY_ID')),
+        'key_secret' => $razorpayMode === 'live'
+            ? (env('RAZORPAY_LIVE_KEY_SECRET') ?: env('RAZORPAY_KEY_SECRET'))
+            : (env('RAZORPAY_TEST_KEY_SECRET') ?: env('RAZORPAY_KEY_SECRET')),
+        'webhook_secret' => $razorpayMode === 'live'
+            ? (env('RAZORPAY_LIVE_WEBHOOK_SECRET') ?: env('RAZORPAY_WEBHOOK_SECRET'))
+            : (env('RAZORPAY_TEST_WEBHOOK_SECRET') ?: env('RAZORPAY_WEBHOOK_SECRET')),
     ],
     'google' => [
         'client_id' => env('GOOGLE_CLIENT_ID'),

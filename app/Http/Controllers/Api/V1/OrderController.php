@@ -15,18 +15,35 @@ use App\Models\RazorpayWebhook;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class OrderController extends Controller
 {
-    public function paymentConfig(): JsonResponse
+    private function isPlaceholderKey(string $val): bool
+    {
+        $trimmed = trim($val);
+
+        return $trimmed === '' || str_contains($trimmed, 'DUMMY') || str_contains($trimmed, 'YOUR_');
+    }
+
+    private function hasLiveRazorpay(): bool
     {
         $demoMode = (bool) config('haru.demo_mode');
         $keyId = (string) config('haru.razorpay.key_id');
         $keySecret = (string) config('haru.razorpay.key_secret');
-        $hasLive = ! $demoMode && ! empty($keyId) && ! empty($keySecret) && ! str_contains($keyId, 'DUMMY');
+
+        return ! $demoMode && ! $this->isPlaceholderKey($keyId) && ! $this->isPlaceholderKey($keySecret);
+    }
+
+    public function paymentConfig(): JsonResponse
+    {
+        $demoMode = (bool) config('haru.demo_mode');
+        $keyId = (string) config('haru.razorpay.key_id');
+        $hasLive = $this->hasLiveRazorpay();
 
         return response()->json([
             'mode' => $hasLive ? 'razorpay' : 'demo_bypass',
@@ -114,16 +131,58 @@ class OrderController extends Controller
         $taxable = max(0, $subtotal - $discount);
         $gstAmount = $data['wantGst'] ? (int) round($taxable * 0.18) : 0;
         $total = $taxable + $gstAmount;
+        $useRazorpay = $this->hasLiveRazorpay();
+        $orderNumber = 'HARU-' . now('Asia/Kolkata')->format('Ymd') . '-' . strtoupper(Str::random(4));
+        $razorpayOrderId = 'order_' . Str::random(14);
 
-        $order = DB::transaction(function () use ($user, $data, $ids, $products, $subtotal, $discount, $appliedCode, $gstAmount, $total) {
+        if ($useRazorpay) {
+            if ($total < 1) {
+                return response()->json(['error' => 'Order total must be at least ₹1 for online payment.'], 422);
+            }
+
+            $keyId = (string) config('haru.razorpay.key_id');
+            $keySecret = (string) config('haru.razorpay.key_secret');
+            try {
+                $rzpRes = Http::withBasicAuth($keyId, $keySecret)
+                    ->acceptJson()
+                    ->timeout(15)
+                    ->post('https://api.razorpay.com/v1/orders', [
+                        'amount' => $total * 100, // paise
+                        'currency' => 'INR',
+                        'receipt' => $orderNumber,
+                        'notes' => [
+                            'customer_email' => $user->email,
+                        ],
+                    ]);
+
+                $rzpJson = $rzpRes->json();
+                if (! $rzpRes->successful() || empty($rzpJson['id'])) {
+                    Log::error('Razorpay order creation failed', [
+                        'status' => $rzpRes->status(),
+                        'body' => $rzpJson,
+                    ]);
+                    $msg = is_array($rzpJson) ? ($rzpJson['error']['description'] ?? 'Could not initialize Razorpay payment.') : 'Could not initialize Razorpay payment.';
+
+                    return response()->json(['error' => $msg], 502);
+                }
+
+                $razorpayOrderId = (string) $rzpJson['id'];
+            } catch (\Throwable $e) {
+                Log::error('Razorpay order creation exception', ['message' => $e->getMessage()]);
+
+                return response()->json(['error' => 'Could not connect to Razorpay. Please try again.'], 502);
+            }
+        }
+
+        $order = DB::transaction(function () use ($user, $data, $ids, $products, $subtotal, $discount, $appliedCode, $gstAmount, $total, $orderNumber, $razorpayOrderId, $useRazorpay) {
             $order = Order::create([
                 'external_id' => 'ord-' . time() . '-' . substr(bin2hex(random_bytes(2)), 0, 4),
-                'order_number' => 'HARU-' . now('Asia/Kolkata')->format('Ymd') . '-' . strtoupper(Str::random(4)),
+                'order_number' => $orderNumber,
                 'user_id' => $user->id,
                 'customer_name' => strip_tags(trim($data['customerName'])),
                 'customer_email' => $user->email,
                 'is_guest' => false,
-                'is_demo' => (bool) config('haru.demo_mode'),
+                'is_demo' => ! $useRazorpay,
                 'subtotal' => $subtotal,
                 'discount' => $discount,
                 'coupon_code' => $appliedCode,
@@ -133,7 +192,7 @@ class OrderController extends Controller
                 'company_name' => $data['wantGst'] ? strip_tags(trim($data['companyName'] ?? '')) : null,
                 'billing_state' => $data['wantGst'] ? strip_tags(trim($data['billingState'] ?? '')) : null,
                 'payment_method' => $data['paymentMethod'],
-                'razorpay_order_id' => 'order_' . Str::random(14),
+                'razorpay_order_id' => $razorpayOrderId,
                 'status' => 'pending',
             ]);
 
@@ -156,7 +215,7 @@ class OrderController extends Controller
 
         $order->load(['items', 'downloads']);
         $payload = $order->toApiArray();
-        $payload['paymentMode'] = 'demo_bypass';
+        $payload['paymentMode'] = $useRazorpay ? 'razorpay' : 'demo_bypass';
 
         return response()->json(['order' => $payload], 201);
     }
@@ -182,6 +241,24 @@ class OrderController extends Controller
             $order->status = 'failed';
             $order->save();
             return response()->json(['error' => 'Payment failed or cancelled.'], 402);
+        }
+
+        if ($this->hasLiveRazorpay()) {
+            $paymentId = (string) ($data['razorpay_payment_id'] ?? '');
+            $signature = (string) ($data['razorpay_signature'] ?? '');
+            $keySecret = (string) config('haru.razorpay.key_secret');
+
+            if ($paymentId === '' || $signature === '') {
+                return response()->json(['error' => 'Missing Razorpay payment verification details.'], 422);
+            }
+
+            $expected = hash_hmac('sha256', $order->razorpay_order_id . '|' . $paymentId, $keySecret);
+            if (! hash_equals($expected, $signature)) {
+                $order->status = 'failed';
+                $order->save();
+
+                return response()->json(['error' => 'Invalid Razorpay payment signature.'], 400);
+            }
         }
 
         if ($order->status !== 'paid') {
