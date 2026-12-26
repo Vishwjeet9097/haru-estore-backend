@@ -7,10 +7,14 @@ $extraOrigins = array_filter(array_map(
     explode(',', (string) env('CORS_ALLOWED_ORIGINS', ''))
 ));
 
+$localOriginPatterns = env('APP_ENV', 'production') === 'local'
+    ? ['#^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$#']
+    : [];
+
 return [
     'paths' => ['api/*', 'sanctum/csrf-cookie'],
 
-    'allowed_methods' => ['*'],
+    'allowed_methods' => ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 
     'allowed_origins' => array_values(array_unique(array_filter([
         $frontendUrl,
@@ -20,13 +24,13 @@ return [
         ...$extraOrigins,
     ]))),
 
-    'allowed_origins_patterns' => [],
+    'allowed_origins_patterns' => $localOriginPatterns,
 
     'allowed_headers' => ['*'],
 
     'exposed_headers' => [],
 
-    'max_age' => 0,
+    'max_age' => 600,
 
     'supports_credentials' => true,
 ];
