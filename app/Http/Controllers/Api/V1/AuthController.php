@@ -492,8 +492,8 @@ class AuthController extends Controller
         $safeJson = json_encode($payload, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
         $safeOrigin = json_encode($frontendOrigin, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
         $fallbackUrl = $success
-            ? "{$frontendOrigin}/account?oauth_code=" . rawurlencode((string) $code)
-            : "{$frontendOrigin}/account?oauth_error=" . rawurlencode((string) ($errorMessage ?: 'Authentication failed'));
+            ? "{$frontendOrigin}/account?oauth_code=" . rawurlencode((string) $code) . '&oauth_popup=1'
+            : "{$frontendOrigin}/account?oauth_error=" . rawurlencode((string) ($errorMessage ?: 'Authentication failed')) . '&oauth_popup=1';
         $safeFallback = json_encode($fallbackUrl, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
         $statusText = $success
             ? 'Sign-in complete. This window will close automatically.'
