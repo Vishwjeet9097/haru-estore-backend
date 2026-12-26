@@ -34,6 +34,8 @@ Route::prefix('v1')->middleware('e2ee')->group(function () {
     Route::get('/auth/status', [AuthController::class, 'status']);
     Route::get('/auth/me', [AuthController::class, 'me']);
     Route::post('/auth/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
+    Route::get('/auth/verify-email', [AuthController::class, 'verifyEmail'])->name('api.v1.auth.verify-email');
+    Route::post('/auth/resend-verification', [AuthController::class, 'resendVerification'])->middleware(['auth:sanctum', 'throttle:3,1']);
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
     Route::post('/auth/logout', [AuthController::class, 'logout']);
     Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:5,1');

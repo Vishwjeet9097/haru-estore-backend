@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\ActivityLog;
 use App\Models\EmailLog;
 use App\Models\User;
+use App\Services\HaruMailer;
 use App\Services\PayloadCryptoService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -128,8 +129,68 @@ class AuthController extends Controller
         ]);
 
         ActivityLog::record('Auth', "New 18+ customer registered: {$user->email}");
+        $userId = $user->id;
+        dispatch(static function () use ($userId) {
+            $fresh = User::find($userId);
+            if ($fresh) {
+                app(HaruMailer::class)->sendEmailVerification($fresh);
+            }
+        })->afterResponse();
 
         return $this->issueTokenResponse($request, $user, null, 201);
+    }
+
+    public function verifyEmail(Request $request): Response
+    {
+        $frontendUrl = rtrim((string) config('haru.frontend_url', 'http://localhost:3000'), '/');
+
+        if (! $request->hasValidSignature()) {
+            return response(view('emails.verify-result', [
+                'success' => false,
+                'title' => 'Verification link expired',
+                'message' => 'This verification link is invalid or has expired. Sign in to your Haru eStore account to request a fresh link.',
+                'redirectUrl' => "{$frontendUrl}/account",
+            ]), 403)->header('Content-Type', 'text/html; charset=UTF-8');
+        }
+
+        $user = User::find($request->query('id'));
+        $hash = (string) $request->query('hash', '');
+        if (! $user || ! hash_equals(sha1($user->email), $hash)) {
+            return response(view('emails.verify-result', [
+                'success' => false,
+                'title' => 'Account not found',
+                'message' => 'We could not match this verification link to an active Haru eStore account.',
+                'redirectUrl' => "{$frontendUrl}/account",
+            ]), 404)->header('Content-Type', 'text/html; charset=UTF-8');
+        }
+
+        if (! $user->email_verified_at) {
+            $user->email_verified_at = now();
+            $user->save();
+            ActivityLog::record('Auth', "Verified email for {$user->email}");
+        }
+
+        return response(view('emails.verify-result', [
+            'success' => true,
+            'title' => 'Your email is verified!',
+            'message' => "Thank you, {$user->name}! Your Haru eStore account is now confirmed and ready for instant PDF downloads.",
+            'redirectUrl' => "{$frontendUrl}/account",
+        ]), 200)->header('Content-Type', 'text/html; charset=UTF-8');
+    }
+
+    public function resendVerification(Request $request): JsonResponse
+    {
+        $user = $request->user('sanctum') ?? $request->user();
+        if (! $user) {
+            return response()->json(['error' => 'Unauthenticated.'], 401);
+        }
+        if ($user->email_verified_at) {
+            return response()->json(['ok' => true, 'message' => 'Your email is already verified.']);
+        }
+
+        app(HaruMailer::class)->sendEmailVerification($user);
+
+        return response()->json(['ok' => true, 'message' => 'Verification email sent. Please check your inbox.']);
     }
 
     public function login(Request $request, PayloadCryptoService $crypto): JsonResponse

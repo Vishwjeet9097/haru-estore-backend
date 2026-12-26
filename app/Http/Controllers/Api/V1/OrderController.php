@@ -12,6 +12,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\RazorpayWebhook;
+use App\Services\HaruMailer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -235,12 +236,14 @@ class OrderController extends Controller
             'outcome' => ['required', 'in:success,fail,cancel'],
             'razorpay_payment_id' => ['nullable', 'string'],
             'razorpay_signature' => ['nullable', 'string'],
+            'reason' => ['nullable', 'string', 'max:255'],
         ]);
 
         if ($data['outcome'] !== 'success') {
-            $order->status = 'failed';
-            $order->save();
-            return response()->json(['error' => 'Payment failed or cancelled.'], 402);
+            $reason = $data['reason'] ?? ($data['outcome'] === 'cancel' ? 'Checkout cancelled by customer.' : 'Payment failed or declined.');
+            $this->markOrderFailed($order, $reason);
+
+            return response()->json(['error' => $reason], 402);
         }
 
         if ($this->hasLiveRazorpay()) {
@@ -254,8 +257,7 @@ class OrderController extends Controller
 
             $expected = hash_hmac('sha256', $order->razorpay_order_id . '|' . $paymentId, $keySecret);
             if (! hash_equals($expected, $signature)) {
-                $order->status = 'failed';
-                $order->save();
+                $this->markOrderFailed($order, 'Invalid Razorpay payment signature.');
 
                 return response()->json(['error' => 'Invalid Razorpay payment signature.'], 400);
             }
@@ -306,6 +308,12 @@ class OrderController extends Controller
             $order = Order::with(['items.product', 'downloads'])->where('razorpay_order_id', $rzpOrderId)->first();
             if ($order && $order->status !== 'paid') {
                 $this->markOrderPaid($order, $rzpPaymentId ?: ('pay_' . Str::random(10)));
+            }
+        } elseif ($event === 'payment.failed' && $rzpOrderId) {
+            $order = Order::with(['items.product', 'downloads'])->where('razorpay_order_id', $rzpOrderId)->first();
+            if ($order && $order->status !== 'paid') {
+                $reason = (string) ($payload['payload']['payment']['entity']['error_description'] ?? 'Payment declined by bank/UPI.');
+                $this->markOrderFailed($order, $reason);
             }
         }
 
@@ -405,16 +413,35 @@ class OrderController extends Controller
             $crm->last_active = now('Asia/Kolkata')->format('d M Y');
             $crm->save();
 
-            EmailLog::create([
-                'external_id' => 'eml-' . time() . '-' . substr(bin2hex(random_bytes(2)), 0, 4),
-                'to' => $order->customer_email,
-                'subject' => "Your Haru downloads are ready — {$order->order_number}",
-                'category' => 'Order Receipt',
-                'body_preview' => "Total ₹{$order->total} · Signed links valid for 30 days.",
-                'sent_at_label' => now('Asia/Kolkata')->format('d M, H:i'),
-            ]);
-
             ActivityLog::record('Orders', "Order {$order->order_number} paid (₹{$order->total})");
         });
+
+        // Dispatch after response so checkout redirects immediately without waiting on SMTP
+        $orderId = $order->id;
+        dispatch(static function () use ($orderId, $paymentId) {
+            $fresh = Order::with('items')->find($orderId);
+            if ($fresh) {
+                app(HaruMailer::class)->sendOrderConfirmation($fresh, $paymentId);
+            }
+        })->afterResponse();
+    }
+
+    private function markOrderFailed(Order $order, string $reason): void
+    {
+        if (in_array($order->status, ['paid', 'failed'], true)) {
+            return;
+        }
+
+        $order->status = 'failed';
+        $order->save();
+
+        ActivityLog::record('Orders', "Order {$order->order_number} payment failed: {$reason}");
+        $orderId = $order->id;
+        dispatch(static function () use ($orderId, $reason) {
+            $fresh = Order::with('items')->find($orderId);
+            if ($fresh) {
+                app(HaruMailer::class)->sendPaymentFailed($fresh, $reason);
+            }
+        })->afterResponse();
     }
 }

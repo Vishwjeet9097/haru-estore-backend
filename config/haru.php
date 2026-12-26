@@ -4,6 +4,7 @@ $razorpayMode = strtolower(trim((string) env('RAZORPAY_MODE', 'test'))) === 'liv
 
 return [
     'frontend_url' => env('FRONTEND_URL', 'http://localhost:3000'),
+    'admin_email' => env('ADMIN_NOTIFICATION_EMAIL', 'info.vishwjeetkumar@gmail.com'),
     'cors_allowed_origins' => env('CORS_ALLOWED_ORIGINS', ''),
     'demo_mode' => filter_var(env('APP_DEMO_MODE', true), FILTER_VALIDATE_BOOL),
     'demo_bypass_email' => env('DEMO_BYPASS_EMAIL', 'demo@harupaper.in'),
