@@ -466,6 +466,89 @@ class AdminController extends Controller
         return response()->json(['ok' => true]);
     }
 
+    public function syncRazorpayOrders(Request $request): JsonResponse
+    {
+        $keyId = (string) config('haru.razorpay.key_id');
+        $keySecret = (string) config('haru.razorpay.key_secret');
+        if ($keyId === '' || $keySecret === '' || str_contains($keyId, 'DUMMY')) {
+            return response()->json(['error' => 'Razorpay API keys are not configured.'], 422);
+        }
+
+        $orderId = $request->input('orderId');
+        $query = Order::with(['items', 'downloads'])
+            ->whereNotNull('razorpay_payment_id')
+            ->where('razorpay_payment_id', 'like', 'pay_%')
+            ->where('razorpay_payment_id', 'not like', 'pay_demo_%');
+
+        if ($orderId) {
+            $query->where('external_id', $orderId);
+        } else {
+            $query->latest()->limit(30);
+        }
+
+        $orders = $query->get();
+        $updated = 0;
+
+        foreach ($orders as $order) {
+            try {
+                $res = \Illuminate\Support\Facades\Http::withBasicAuth($keyId, $keySecret)
+                    ->acceptJson()
+                    ->timeout(10)
+                    ->get("https://api.razorpay.com/v1/payments/{$order->razorpay_payment_id}");
+                if (! $res->successful()) {
+                    continue;
+                }
+                $pay = $res->json();
+                if (! is_array($pay)) {
+                    continue;
+                }
+                $changed = false;
+
+                $method = strtolower(trim((string) ($pay['method'] ?? '')));
+                if ($method !== '' && $order->payment_method !== $method) {
+                    $order->payment_method = $method;
+                    $changed = true;
+                }
+
+                $rzpStatus = strtolower((string) ($pay['status'] ?? ''));
+                $amount = (int) ($pay['amount'] ?? 0);
+                $amountRefunded = (int) ($pay['amount_refunded'] ?? 0);
+                $refundStatus = strtolower((string) ($pay['refund_status'] ?? ''));
+
+                if ($rzpStatus === 'refunded' || in_array($refundStatus, ['full', 'partial'], true) || $amountRefunded > 0) {
+                    if ($order->status !== 'refunded') {
+                        $refundedInr = round($amountRefunded / 100, 2);
+                        $order->status = 'refunded';
+                        $changed = true;
+                        $label = $refundStatus === 'partial' ? "partially refunded (₹{$refundedInr})" : 'refunded';
+                        ActivityLog::record('Orders', "Order {$order->order_number} synced as {$label} from Razorpay");
+                    }
+                } elseif ($rzpStatus === 'captured' && $order->status === 'pending') {
+                    $order->status = 'paid';
+                    $changed = true;
+                    ActivityLog::record('Orders', "Order {$order->order_number} synced as paid from Razorpay");
+                } elseif ($rzpStatus === 'failed' && $order->status === 'pending') {
+                    $order->status = 'failed';
+                    $changed = true;
+                }
+
+                if ($changed) {
+                    $order->save();
+                    $updated++;
+                }
+            } catch (\Throwable) {
+                continue;
+            }
+        }
+
+        return response()->json([
+            'ok' => true,
+            'checked' => $orders->count(),
+            'updated' => $updated,
+            'orders' => Order::with(['items', 'downloads'])->latest()->get()->map(fn (Order $o) => $o->toApiArray())->values(),
+        ]);
+    }
+
     public function refundOrder(string $orderExternalId): JsonResponse
     {
         $order = Order::with(['items', 'downloads'])->where('external_id', $orderExternalId)->first();

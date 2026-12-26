@@ -120,6 +120,7 @@ Route::prefix('v1')->middleware('e2ee')->group(function () {
         Route::patch('/products/{id}/reviews/{reviewId}', [AdminController::class, 'updateReview']);
         Route::delete('/products/{id}/reviews/{reviewId}', [AdminController::class, 'deleteReview']);
 
+        Route::post('/orders/sync-razorpay', [AdminController::class, 'syncRazorpayOrders']);
         Route::post('/orders/{id}/refund', [AdminController::class, 'refundOrder']);
         Route::post('/orders/{id}/reset-downloads', [AdminController::class, 'resetOrderDownloads']);
 

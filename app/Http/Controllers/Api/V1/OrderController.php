@@ -407,6 +407,13 @@ class OrderController extends Controller
 
                 return response()->json(['error' => 'Invalid Razorpay payment signature.'], 400);
             }
+
+            // Fetch authoritative payment method (card, upi, netbanking, wallet) from Razorpay
+            $realMethod = $this->fetchRazorpayPaymentMethod($paymentId);
+            if ($realMethod !== null) {
+                $order->payment_method = $realMethod;
+                $order->save();
+            }
         }
 
         if ($order->status !== 'paid') {
@@ -438,8 +445,13 @@ class OrderController extends Controller
             return response()->json(['ok' => true, 'duplicate' => true]);
         }
 
-        $rzpOrderId = $payload['payload']['payment']['entity']['order_id'] ?? null;
-        $rzpPaymentId = $payload['payload']['payment']['entity']['id'] ?? null;
+        $rzpOrderId = $payload['payload']['payment']['entity']['order_id']
+            ?? $payload['payload']['refund']['entity']['notes']['order_id']
+            ?? null;
+        $rzpPaymentId = $payload['payload']['payment']['entity']['id']
+            ?? $payload['payload']['refund']['entity']['payment_id']
+            ?? null;
+        $rzpMethod = $payload['payload']['payment']['entity']['method'] ?? null;
         $event = (string) ($payload['event'] ?? 'unknown');
 
         RazorpayWebhook::create([
@@ -452,14 +464,40 @@ class OrderController extends Controller
 
         if ($event === 'payment.captured' && $rzpOrderId) {
             $order = Order::with(['items.product', 'downloads'])->where('razorpay_order_id', $rzpOrderId)->first();
-            if ($order && $order->status !== 'paid') {
-                $this->markOrderPaid($order, $rzpPaymentId ?: ('pay_' . Str::random(10)));
+            if ($order) {
+                if (is_string($rzpMethod) && $rzpMethod !== '') {
+                    $order->payment_method = strtolower($rzpMethod);
+                    $order->save();
+                }
+                if ($order->status !== 'paid') {
+                    $this->markOrderPaid($order, $rzpPaymentId ?: ('pay_' . Str::random(10)));
+                }
             }
         } elseif ($event === 'payment.failed' && $rzpOrderId) {
             $order = Order::with(['items.product', 'downloads'])->where('razorpay_order_id', $rzpOrderId)->first();
             if ($order && $order->status !== 'paid') {
+                if (is_string($rzpMethod) && $rzpMethod !== '') {
+                    $order->payment_method = strtolower($rzpMethod);
+                    $order->save();
+                }
                 $reason = (string) ($payload['payload']['payment']['entity']['error_description'] ?? 'Payment declined by bank/UPI.');
                 $this->markOrderFailed($order, $reason);
+            }
+        } elseif (in_array($event, ['refund.created', 'refund.processed', 'payment.refunded'], true)) {
+            $order = Order::with('downloads')
+                ->where(function ($q) use ($rzpPaymentId, $rzpOrderId) {
+                    if ($rzpPaymentId) {
+                        $q->orWhere('razorpay_payment_id', $rzpPaymentId);
+                    }
+                    if ($rzpOrderId) {
+                        $q->orWhere('razorpay_order_id', $rzpOrderId);
+                    }
+                })
+                ->first();
+            if ($order && $order->status !== 'refunded') {
+                $order->status = 'refunded';
+                $order->save();
+                ActivityLog::record('Orders', "Order {$order->order_number} marked refunded via Razorpay webhook ({$event})");
             }
         }
 
@@ -577,6 +615,34 @@ class OrderController extends Controller
                 app(HaruMailer::class)->sendOrderConfirmation($fresh, $paymentId);
             }
         })->afterResponse();
+    }
+
+    private function fetchRazorpayPaymentMethod(string $paymentId): ?string
+    {
+        $keyId = (string) config('haru.razorpay.key_id');
+        $keySecret = (string) config('haru.razorpay.key_secret');
+        if ($keyId === '' || $keySecret === '') {
+            return null;
+        }
+        try {
+            $res = Http::withBasicAuth($keyId, $keySecret)
+                ->acceptJson()
+                ->timeout(10)
+                ->get("https://api.razorpay.com/v1/payments/{$paymentId}");
+            if ($res->successful()) {
+                $method = strtolower(trim((string) $res->json('method')));
+                if ($method !== '') {
+                    return $method;
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Could not fetch Razorpay payment method', [
+                'payment_id' => $paymentId,
+                'message' => $e->getMessage(),
+            ]);
+        }
+
+        return null;
     }
 
     private function markOrderFailed(Order $order, string $reason): void
