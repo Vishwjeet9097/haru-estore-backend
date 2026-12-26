@@ -19,6 +19,7 @@ class EncryptApiEnvelope
         // Skip public key endpoint, webhooks, and binary file downloads/uploads
         if (
             $request->is('api/v1/auth/public-key') ||
+            $request->is('api/v1/auth/google/callback') ||
             $request->is('api/v1/webhooks/*') ||
             $request->is('api/v1/previews/*') ||
             $request->is('api/v1/downloads/*') ||

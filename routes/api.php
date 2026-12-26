@@ -34,6 +34,8 @@ Route::prefix('v1')->middleware('e2ee')->group(function () {
     Route::post('/auth/demo-login', [AuthController::class, 'demoLogin'])->middleware('throttle:10,1');
     Route::post('/auth/demo-google', [AuthController::class, 'demoGoogle'])->middleware('throttle:10,1');
     Route::get('/auth/google/url', [AuthController::class, 'googleUrl']);
+    Route::get('/auth/google/callback', [AuthController::class, 'googleCallback']);
+    Route::post('/auth/google/exchange', [AuthController::class, 'googleExchange'])->middleware('throttle:20,1');
 
     // Admin Auth
     Route::post('/auth/admin/setup', [AuthController::class, 'adminSetup'])->middleware('throttle:5,1');

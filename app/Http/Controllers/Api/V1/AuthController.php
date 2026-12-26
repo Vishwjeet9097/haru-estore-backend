@@ -9,8 +9,12 @@ use App\Models\User;
 use App\Services\PayloadCryptoService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 
@@ -217,8 +221,8 @@ class AuthController extends Controller
 
     public function demoGoogle(Request $request): JsonResponse
     {
-        if (! config('haru.demo_mode')) {
-            return response()->json(['error' => 'Demo Google login is disabled in production.'], 404);
+        if (! config('haru.demo_mode') || (! empty(config('haru.google.client_id')) && ! empty(config('haru.google.client_secret')))) {
+            return response()->json(['error' => 'Demo Google login is disabled when live OAuth is configured or in production.'], 404);
         }
 
         $request->validate([
@@ -242,11 +246,290 @@ class AuthController extends Controller
         return $this->issueTokenResponse($request, $user);
     }
 
-    public function googleUrl(): JsonResponse
+    public function googleUrl(Request $request): JsonResponse
     {
+        $clientId = trim((string) config('haru.google.client_id'));
+        $clientSecret = trim((string) config('haru.google.client_secret'));
+        if ($clientId === '' || $clientSecret === '') {
+            return response()->json([
+                'error' => 'Google OAuth keys are not configured yet. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env.',
+            ], 501);
+        }
+
+        if (! $request->boolean('ageConfirmed18Plus')) {
+            return response()->json([
+                'error' => 'Please confirm you are 18 years or older before continuing with Google.',
+            ], 400);
+        }
+
+        $redirectUri = $this->resolveGoogleRedirectUri();
+        $frontendOrigin = $this->resolveAllowedFrontendOrigin($request->query('frontendOrigin'));
+
+        $state = bin2hex(random_bytes(32));
+        $codeVerifier = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        $codeChallenge = rtrim(strtr(base64_encode(hash('sha256', $codeVerifier, true)), '+/', '-_'), '=');
+
+        Cache::put("google_oauth_state:{$state}", [
+            'code_verifier' => $codeVerifier,
+            'age_confirmed' => true,
+            'frontend_origin' => $frontendOrigin,
+        ], now()->addMinutes(10));
+
+        $query = http_build_query([
+            'client_id' => $clientId,
+            'redirect_uri' => $redirectUri,
+            'response_type' => 'code',
+            'scope' => 'openid email profile',
+            'state' => $state,
+            'code_challenge' => $codeChallenge,
+            'code_challenge_method' => 'S256',
+            'prompt' => 'select_account',
+        ], '', '&', PHP_QUERY_RFC3986);
+
         return response()->json([
-            'error' => 'Google OAuth keys are not configured yet. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env.',
-        ], 501);
+            'url' => "https://accounts.google.com/o/oauth2/v2/auth?{$query}",
+        ]);
+    }
+
+    public function googleCallback(Request $request): Response
+    {
+        $oauthError = is_string($request->query('error')) ? $request->query('error') : null;
+        $code = is_string($request->query('code')) ? $request->query('code') : null;
+        $state = is_string($request->query('state')) ? $request->query('state') : null;
+
+        $pending = $state ? Cache::pull("google_oauth_state:{$state}") : null;
+        $frontendOrigin = is_array($pending) && ! empty($pending['frontend_origin'])
+            ? (string) $pending['frontend_origin']
+            : $this->resolveAllowedFrontendOrigin(null);
+
+        if ($oauthError || ! $code || ! is_array($pending) || empty($pending['code_verifier'])) {
+            $msg = $oauthError
+                ? 'Google sign-in was cancelled or denied.'
+                : 'Invalid or expired Google sign-in state. Please try again.';
+            return response($this->renderGoogleCallbackHtml(false, $msg, null, $frontendOrigin), 400)
+                ->header('Content-Type', 'text/html; charset=UTF-8');
+        }
+
+        $clientId = trim((string) config('haru.google.client_id'));
+        $clientSecret = trim((string) config('haru.google.client_secret'));
+        $redirectUri = $this->resolveGoogleRedirectUri();
+
+        try {
+            $tokenRes = Http::asForm()->acceptJson()->timeout(15)->post('https://oauth2.googleapis.com/token', [
+                'grant_type' => 'authorization_code',
+                'client_id' => $clientId,
+                'client_secret' => $clientSecret,
+                'code' => $code,
+                'code_verifier' => (string) $pending['code_verifier'],
+                'redirect_uri' => $redirectUri,
+            ]);
+
+            $tokenData = $tokenRes->json();
+            if (! $tokenRes->successful() || empty($tokenData['access_token'])) {
+                $desc = is_array($tokenData) ? ($tokenData['error_description'] ?? $tokenData['error'] ?? 'Token exchange failed') : 'Token exchange failed';
+                Log::warning('Google OAuth token exchange failed', ['error' => $desc]);
+                return response($this->renderGoogleCallbackHtml(false, 'Google token exchange failed. Check GOOGLE_REDIRECT_URI in Google Cloud Console.', null, $frontendOrigin), 400)
+                    ->header('Content-Type', 'text/html; charset=UTF-8');
+            }
+
+            $profileRes = Http::withToken((string) $tokenData['access_token'])
+                ->acceptJson()
+                ->timeout(15)
+                ->get('https://openidconnect.googleapis.com/v1/userinfo');
+
+            $profile = $profileRes->json();
+            if (! $profileRes->successful() || ! is_array($profile) || empty($profile['email'])) {
+                return response($this->renderGoogleCallbackHtml(false, 'Could not read your Google account profile.', null, $frontendOrigin), 400)
+                    ->header('Content-Type', 'text/html; charset=UTF-8');
+            }
+
+            if (($profile['email_verified'] ?? false) !== true) {
+                return response($this->renderGoogleCallbackHtml(false, 'Your Google email must be verified to sign in.', null, $frontendOrigin), 403)
+                    ->header('Content-Type', 'text/html; charset=UTF-8');
+            }
+
+            $email = strtolower(trim((string) $profile['email']));
+            $googleId = ! empty($profile['sub']) ? trim((string) $profile['sub']) : null;
+            $displayName = trim((string) ($profile['name'] ?? '')) ?: explode('@', $email)[0] ?: 'Reader';
+
+            $user = $googleId ? User::where('google_id', $googleId)->first() : null;
+            if (! $user) {
+                $user = User::where('email', $email)->first();
+            }
+
+            if (! $user) {
+                $user = User::create([
+                    'name' => $displayName,
+                    'email' => $email,
+                    'password' => Hash::make(Str::random(32)),
+                    'role' => 'customer',
+                    'state' => 'Karnataka',
+                    'age_confirmed_18_plus' => (bool) ($pending['age_confirmed'] ?? true),
+                    'auth_provider' => 'google',
+                    'google_id' => $googleId,
+                    'email_verified_at' => now(),
+                    'joined_at' => now()->toDateString(),
+                ]);
+                ActivityLog::record('Auth', "New 18+ Google customer registered: {$user->email}");
+            } else {
+                $dirty = false;
+                if ($googleId && ! $user->google_id) {
+                    $user->google_id = $googleId;
+                    $dirty = true;
+                }
+                if (! $user->email_verified_at) {
+                    $user->email_verified_at = now();
+                    $dirty = true;
+                }
+                if (! $user->age_confirmed_18_plus && ($pending['age_confirmed'] ?? true)) {
+                    $user->age_confirmed_18_plus = true;
+                    $dirty = true;
+                }
+                if (! $user->auth_provider || $user->auth_provider === 'google_demo') {
+                    $user->auth_provider = 'google';
+                    $dirty = true;
+                }
+                if (! $user->name && $displayName) {
+                    $user->name = $displayName;
+                    $dirty = true;
+                }
+                if ($dirty) {
+                    $user->save();
+                }
+            }
+
+            $exchangeCode = Str::random(64);
+            Cache::put("google_oauth_exchange:{$exchangeCode}", [
+                'user_id' => $user->id,
+            ], now()->addMinutes(2));
+
+            return response($this->renderGoogleCallbackHtml(true, null, $exchangeCode, $frontendOrigin), 200)
+                ->header('Content-Type', 'text/html; charset=UTF-8');
+        } catch (\Throwable $e) {
+            Log::error('Google OAuth callback error', ['message' => $e->getMessage()]);
+            return response($this->renderGoogleCallbackHtml(false, 'Google sign-in could not be completed. Please try again.', null, $frontendOrigin), 500)
+                ->header('Content-Type', 'text/html; charset=UTF-8');
+        }
+    }
+
+    public function googleExchange(Request $request, PayloadCryptoService $crypto): JsonResponse
+    {
+        $payload = $crypto->decryptRequestData($request);
+        $data = Validator::make($payload, [
+            'code' => ['required', 'string', 'size:64'],
+        ])->validate();
+
+        $cached = Cache::pull("google_oauth_exchange:{$data['code']}");
+        if (! is_array($cached) || empty($cached['user_id'])) {
+            return response()->json(['error' => 'Google sign-in session expired. Please try again.'], 401);
+        }
+
+        $user = User::find($cached['user_id']);
+        if (! $user) {
+            return response()->json(['error' => 'Account not found.'], 401);
+        }
+
+        return $this->issueTokenResponse($request, $user, "Signed in with Google: {$user->email}");
+    }
+
+    private function resolveGoogleRedirectUri(): string
+    {
+        $configured = trim((string) config('haru.google.redirect_uri'));
+        if ($configured !== '' && ! str_starts_with($configured, '/')) {
+            return $configured;
+        }
+        $base = rtrim((string) config('app.url', 'http://127.0.0.1:8000'), '/');
+        return "{$base}/api/v1/auth/google/callback";
+    }
+
+    private function resolveAllowedFrontendOrigin(mixed $candidate): string
+    {
+        $defaultOrigin = $this->normalizeOrigin((string) config('haru.frontend_url', 'http://localhost:3000'))
+            ?: 'http://localhost:3000';
+
+        $allowed = array_filter(array_unique([
+            $defaultOrigin,
+            $this->normalizeOrigin((string) config('app.url', '')),
+            'http://localhost:3000',
+            'http://127.0.0.1:3000',
+            'http://localhost:5173',
+            'http://127.0.0.1:5173',
+            ...array_map(
+                fn (string $o) => $this->normalizeOrigin($o),
+                explode(',', (string) config('haru.cors_allowed_origins', ''))
+            ),
+        ]));
+
+        if (is_string($candidate)) {
+            $normalized = $this->normalizeOrigin($candidate);
+            if ($normalized && in_array($normalized, $allowed, true)) {
+                return $normalized;
+            }
+        }
+
+        return $defaultOrigin;
+    }
+
+    private function normalizeOrigin(string $url): ?string
+    {
+        $parts = parse_url(trim($url));
+        if (! is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+            return null;
+        }
+        $scheme = strtolower($parts['scheme']);
+        if (! in_array($scheme, ['http', 'https'], true)) {
+            return null;
+        }
+        $port = isset($parts['port']) ? ':' . (int) $parts['port'] : '';
+        return "{$scheme}://{$parts['host']}{$port}";
+    }
+
+    private function renderGoogleCallbackHtml(bool $success, ?string $errorMessage, ?string $code, string $frontendOrigin): string
+    {
+        $payload = $success
+            ? ['type' => 'OAUTH_AUTH_SUCCESS', 'code' => $code]
+            : ['type' => 'OAUTH_AUTH_ERROR', 'error' => $errorMessage ?: 'Authentication failed'];
+        $safeJson = json_encode($payload, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        $safeOrigin = json_encode($frontendOrigin, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        $fallbackUrl = $success
+            ? "{$frontendOrigin}/account?oauth_code=" . rawurlencode((string) $code)
+            : "{$frontendOrigin}/account?oauth_error=" . rawurlencode((string) ($errorMessage ?: 'Authentication failed'));
+        $safeFallback = json_encode($fallbackUrl, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        $statusText = $success
+            ? 'Sign-in complete. This window will close automatically.'
+            : e($errorMessage ?: 'Sign-in could not be completed. You can close this window and try again.');
+
+        return <<<HTML
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Google Sign-In · Haru eStore</title>
+    <style>
+      body { font-family: system-ui, -apple-system, sans-serif; background: #FAF5F1; color: #3D3028; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 24px; text-align: center; }
+      p { max-width: 360px; font-size: 14px; line-height: 1.5; }
+    </style>
+  </head>
+  <body>
+    <script>
+      (function () {
+        var msg = {$safeJson};
+        var targetOrigin = {$safeOrigin};
+        if (window.opener && !window.opener.closed) {
+          try {
+            window.opener.postMessage(msg, targetOrigin);
+          } catch (e) {}
+          window.close();
+        } else {
+          window.location.href = {$safeFallback};
+        }
+      })();
+    </script>
+    <p>{$statusText}</p>
+  </body>
+</html>
+HTML;
     }
 
     private function issueTokenResponse(Request $request, User $user, ?string $activity = null, int $status = 200): JsonResponse
