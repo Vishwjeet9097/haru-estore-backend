@@ -106,7 +106,7 @@ class CatalogController extends Controller
             'comment' => ['required', 'string', 'min:4', 'max:1500'],
         ]);
 
-        $user = $request->user();
+        $user = $request->user('sanctum') ?? $request->user();
         $verified = false;
         if ($user) {
             $verified = Order::where('status', 'paid')

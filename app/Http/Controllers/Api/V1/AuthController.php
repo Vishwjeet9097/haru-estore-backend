@@ -150,7 +150,7 @@ class AuthController extends Controller
 
     public function me(Request $request): JsonResponse
     {
-        $user = $request->user();
+        $user = $request->user('sanctum') ?? $request->user();
         if (! $user) {
             return response()->json(['user' => null]);
         }
@@ -160,7 +160,7 @@ class AuthController extends Controller
 
     public function logout(Request $request): JsonResponse
     {
-        $user = $request->user();
+        $user = $request->user('sanctum') ?? $request->user();
         if ($user && $user->currentAccessToken()) {
             $user->currentAccessToken()->delete();
         }
@@ -539,8 +539,8 @@ HTML;
             $request->session()->regenerate();
         }
 
-        // Revoke stale tokens for this device label and issue a fresh 12-hour Sanctum Bearer token
-        $user->tokens()->where('name', 'haru-bearer')->delete();
+        // Prune expired tokens for this device label and issue a fresh 12-hour Sanctum Bearer token
+        $user->tokens()->where('name', 'haru-bearer')->where('expires_at', '<', now())->delete();
         $token = $user->createToken('haru-bearer', [$user->role], now()->addHours(12))->plainTextToken;
 
         if ($activity) {
