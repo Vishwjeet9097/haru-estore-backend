@@ -1,0 +1,105 @@
+<?php
+
+use App\Http\Controllers\Api\V1\AccountController;
+use App\Http\Controllers\Api\V1\AdminAiController;
+use App\Http\Controllers\Api\V1\AdminController;
+use App\Http\Controllers\Api\V1\AdminProductController;
+use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\CatalogController;
+use App\Http\Controllers\Api\V1\OrderController;
+use Illuminate\Support\Facades\Route;
+
+Route::prefix('v1')->middleware('e2ee')->group(function () {
+    // Public Catalog, Previews & Freebies
+    Route::get('/catalog', [CatalogController::class, 'index']);
+    Route::get('/products/{slug}', [CatalogController::class, 'showProduct']);
+    Route::get('/previews/{slug}/{page}', [CatalogController::class, 'preview']);
+    Route::post('/freebies/{slug}/unlock', [CatalogController::class, 'unlockFreebie'])->middleware('throttle:20,1');
+    Route::get('/freebies/{slug}/download', [CatalogController::class, 'downloadFreebie'])->name('api.v1.freebies.download');
+
+    // Public Lead Capture, Support Tickets & Review Reporting
+    Route::post('/leads', [CatalogController::class, 'submitLead'])->middleware('throttle:20,1');
+    Route::post('/tickets', [CatalogController::class, 'submitTicket'])->middleware('throttle:15,1');
+    Route::post('/products/{productId}/reviews', [CatalogController::class, 'submitReview'])->middleware('throttle:10,1');
+    Route::post('/products/{productId}/reviews/{reviewId}/report', [CatalogController::class, 'reportReview'])->middleware('throttle:20,1');
+
+    // Auth & Demo Auth
+    Route::get('/auth/public-key', [AuthController::class, 'publicKey']);
+    Route::get('/auth/status', [AuthController::class, 'status']);
+    Route::get('/auth/me', [AuthController::class, 'me']);
+    Route::post('/auth/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
+    Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
+    Route::post('/auth/logout', [AuthController::class, 'logout']);
+    Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:5,1');
+    Route::post('/auth/demo-login', [AuthController::class, 'demoLogin'])->middleware('throttle:10,1');
+    Route::post('/auth/demo-google', [AuthController::class, 'demoGoogle'])->middleware('throttle:10,1');
+    Route::get('/auth/google/url', [AuthController::class, 'googleUrl']);
+
+    // Admin Auth
+    Route::post('/auth/admin/setup', [AuthController::class, 'adminSetup'])->middleware('throttle:5,1');
+    Route::post('/auth/admin/login', [AuthController::class, 'adminLogin'])->middleware('throttle:10,1');
+
+    // Payments & Razorpay Webhook
+    Route::get('/payments/config', [OrderController::class, 'paymentConfig']);
+    Route::post('/coupons/validate', [OrderController::class, 'validateCoupon'])->middleware('throttle:30,1');
+    Route::post('/webhooks/razorpay', [OrderController::class, 'webhookRazorpay']);
+
+    // Authenticated Customer Routes (Sanctum)
+    Route::middleware('auth:sanctum')->group(function () {
+        Route::patch('/account/profile', [AccountController::class, 'updateProfile']);
+        Route::post('/account/password', [AccountController::class, 'updatePassword']);
+        Route::post('/account/deletion-request', [AccountController::class, 'requestDeletion']);
+
+        Route::post('/orders/checkout', [OrderController::class, 'checkout'])->middleware('throttle:20,1');
+        Route::post('/orders/{orderId}/verify-payment', [OrderController::class, 'verifyPayment']);
+        Route::get('/orders/mine', [OrderController::class, 'mine']);
+        Route::get('/downloads/{token}', [OrderController::class, 'download']);
+    });
+
+    // Protected Admin Routes (Sanctum + Admin Middleware)
+    Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function () {
+        Route::get('/overview', [AdminController::class, 'overview']);
+        Route::get('/analytics', [AdminController::class, 'analytics']);
+
+        // Products & Uploads
+        Route::post('/products', [AdminProductController::class, 'store']);
+        Route::patch('/products/{id}', [AdminProductController::class, 'update']);
+        Route::post('/products/{id}/duplicate', [AdminProductController::class, 'duplicate']);
+        Route::post('/products/bulk', [AdminProductController::class, 'bulk']);
+        Route::delete('/products/{id}', [AdminProductController::class, 'destroy']);
+
+        Route::post('/uploads', [AdminProductController::class, 'upload']);
+        Route::get('/uploads/private/{filename}', [AdminProductController::class, 'previewPrivatePdf']);
+        Route::delete('/uploads', [AdminProductController::class, 'deleteUpload']);
+
+        // AI Suggest & Assistant
+        Route::post('/ai/suggest-from-pdf', [AdminAiController::class, 'suggestFromPdf']);
+        Route::post('/ai/generate', [AdminAiController::class, 'generate']);
+
+        // Coupons, Customers, Leads, Tickets, Reviews, Orders, Settings, SEO
+        Route::post('/coupons', [AdminController::class, 'createCoupon']);
+        Route::patch('/coupons/{code}', [AdminController::class, 'updateCoupon']);
+        Route::delete('/coupons/{code}', [AdminController::class, 'deleteCoupon']);
+
+        Route::post('/customers', [AdminController::class, 'createCustomer']);
+        Route::patch('/customers/{id}', [AdminController::class, 'updateCustomer']);
+        Route::delete('/customers/{id}', [AdminController::class, 'deleteCustomer']);
+
+        Route::delete('/leads/{id}', [AdminController::class, 'deleteLead']);
+
+        Route::patch('/tickets/{id}', [AdminController::class, 'updateTicket']);
+        Route::delete('/tickets/{id}', [AdminController::class, 'deleteTicket']);
+
+        Route::patch('/products/{id}/reviews/{reviewId}', [AdminController::class, 'updateReview']);
+        Route::delete('/products/{id}/reviews/{reviewId}', [AdminController::class, 'deleteReview']);
+
+        Route::post('/orders/{id}/refund', [AdminController::class, 'refundOrder']);
+        Route::post('/orders/{id}/reset-downloads', [AdminController::class, 'resetOrderDownloads']);
+
+        Route::patch('/settings', [AdminController::class, 'updateSettings']);
+        Route::patch('/seo/{id}', [AdminController::class, 'updateSeo']);
+        Route::post('/redirects', [AdminController::class, 'createRedirect']);
+        Route::delete('/redirects/{id}', [AdminController::class, 'deleteRedirect']);
+        Route::post('/maintenance/purge-demo', [AdminController::class, 'purgeDemo']);
+    });
+});

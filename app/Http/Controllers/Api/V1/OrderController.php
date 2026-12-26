@@ -1,0 +1,343 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Models\ActivityLog;
+use App\Models\Coupon;
+use App\Models\CrmCustomer;
+use App\Models\DownloadGrant;
+use App\Models\EmailLog;
+use App\Models\Order;
+use App\Models\OrderItem;
+use App\Models\Product;
+use App\Models\RazorpayWebhook;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+
+class OrderController extends Controller
+{
+    public function paymentConfig(): JsonResponse
+    {
+        $demoMode = (bool) config('haru.demo_mode');
+        $keyId = (string) config('haru.razorpay.key_id');
+        $keySecret = (string) config('haru.razorpay.key_secret');
+        $hasLive = ! $demoMode && ! empty($keyId) && ! empty($keySecret) && ! str_contains($keyId, 'DUMMY');
+
+        return response()->json([
+            'mode' => $hasLive ? 'razorpay' : 'demo_bypass',
+            'keyId' => $hasLive ? $keyId : 'rzp_test_DUMMY_KEY_ID',
+            'demoBypassAllowed' => ! $hasLive,
+            'demoEmail' => $demoMode ? config('haru.demo_bypass_email') : null,
+        ]);
+    }
+
+    public function validateCoupon(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'code' => ['required', 'string', 'max:50'],
+            'subtotal' => ['required', 'integer', 'min:0'],
+        ]);
+
+        $coupon = Coupon::where('code', strtoupper(trim($data['code'])))
+            ->where('active', true)
+            ->first();
+
+        if (! $coupon) {
+            return response()->json(['error' => 'Coupon code not found.'], 404);
+        }
+
+        if ($data['subtotal'] < $coupon->min_order) {
+            return response()->json([
+                'error' => "Minimum order for {$coupon->code} is ₹{$coupon->min_order}.",
+            ], 422);
+        }
+
+        $discount = (int) round(($data['subtotal'] * $coupon->discount_percent) / 100);
+
+        return response()->json([
+            'coupon' => $coupon->toApiArray(),
+            'discount' => $discount,
+        ]);
+    }
+
+    public function checkout(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $data = $request->validate([
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.productId' => ['required', 'string'],
+            'couponCode' => ['nullable', 'string', 'max:50'],
+            'wantGst' => ['required', 'boolean'],
+            'gstin' => ['nullable', 'string', 'max:30'],
+            'companyName' => ['nullable', 'string', 'max:160'],
+            'billingState' => ['nullable', 'string', 'max:100'],
+            'customerName' => ['required', 'string', 'min:2', 'max:120'],
+            'ageConfirmed18Plus' => ['accepted'],
+            'paymentMethod' => ['required', 'in:upi,card,netbanking,wallet'],
+        ]);
+
+        $ids = collect($data['items'])->pluck('productId')->unique()->values()->all();
+        $products = Product::whereIn('external_id', $ids)
+            ->where('active', true)
+            ->where('publish_status', 'published')
+            ->get()
+            ->keyBy('external_id');
+
+        if ($products->count() !== count($ids)) {
+            return response()->json(['error' => 'One or more selected products are unavailable.'], 422);
+        }
+
+        $subtotal = 0;
+        foreach ($ids as $pid) {
+            $p = $products[$pid];
+            $effectivePrice = $p->sale_price !== null ? (int) $p->sale_price : (int) $p->price;
+            $subtotal += $effectivePrice;
+        }
+
+        $discount = 0;
+        $appliedCode = null;
+        if (! empty($data['couponCode'])) {
+            $coupon = Coupon::where('code', strtoupper(trim($data['couponCode'])))
+                ->where('active', true)
+                ->first();
+            if ($coupon && $subtotal >= $coupon->min_order) {
+                $discount = (int) round(($subtotal * $coupon->discount_percent) / 100);
+                $appliedCode = $coupon->code;
+            }
+        }
+
+        $taxable = max(0, $subtotal - $discount);
+        $gstAmount = $data['wantGst'] ? (int) round($taxable * 0.18) : 0;
+        $total = $taxable + $gstAmount;
+
+        $order = DB::transaction(function () use ($user, $data, $ids, $products, $subtotal, $discount, $appliedCode, $gstAmount, $total) {
+            $order = Order::create([
+                'external_id' => 'ord-' . time() . '-' . substr(bin2hex(random_bytes(2)), 0, 4),
+                'order_number' => 'HARU-' . now('Asia/Kolkata')->format('Ymd') . '-' . strtoupper(Str::random(4)),
+                'user_id' => $user->id,
+                'customer_name' => strip_tags(trim($data['customerName'])),
+                'customer_email' => $user->email,
+                'is_guest' => false,
+                'is_demo' => (bool) config('haru.demo_mode'),
+                'subtotal' => $subtotal,
+                'discount' => $discount,
+                'coupon_code' => $appliedCode,
+                'gst_amount' => $gstAmount,
+                'total' => $total,
+                'gstin' => $data['wantGst'] ? strtoupper(trim($data['gstin'] ?? '')) : null,
+                'company_name' => $data['wantGst'] ? strip_tags(trim($data['companyName'] ?? '')) : null,
+                'billing_state' => $data['wantGst'] ? strip_tags(trim($data['billingState'] ?? '')) : null,
+                'payment_method' => $data['paymentMethod'],
+                'razorpay_order_id' => 'order_' . Str::random(14),
+                'status' => 'pending',
+            ]);
+
+            foreach ($ids as $pid) {
+                $p = $products[$pid];
+                $effectivePrice = $p->sale_price !== null ? (int) $p->sale_price : (int) $p->price;
+                OrderItem::create([
+                    'order_id' => $order->id,
+                    'product_id' => $p->id,
+                    'product_external_id' => $p->external_id,
+                    'title' => $p->title,
+                    'price' => $effectivePrice,
+                    'quantity' => 1,
+                    'format' => $p->format,
+                ]);
+            }
+
+            return $order;
+        });
+
+        $order->load(['items', 'downloads']);
+        $payload = $order->toApiArray();
+        $payload['paymentMode'] = 'demo_bypass';
+
+        return response()->json(['order' => $payload], 201);
+    }
+
+    public function verifyPayment(Request $request, string $orderExternalId): JsonResponse
+    {
+        $user = $request->user();
+        $order = Order::with(['items.product', 'downloads'])
+            ->where('external_id', $orderExternalId)
+            ->first();
+
+        if (! $order || ($order->user_id !== $user->id && $user->role !== 'admin')) {
+            return response()->json(['error' => 'Order not found.'], 404);
+        }
+
+        $data = $request->validate([
+            'outcome' => ['required', 'in:success,fail,cancel'],
+            'razorpay_payment_id' => ['nullable', 'string'],
+            'razorpay_signature' => ['nullable', 'string'],
+        ]);
+
+        if ($data['outcome'] !== 'success') {
+            $order->status = 'failed';
+            $order->save();
+            return response()->json(['error' => 'Payment failed or cancelled.'], 402);
+        }
+
+        if ($order->status !== 'paid') {
+            $this->markOrderPaid($order, $data['razorpay_payment_id'] ?? ('pay_demo_' . Str::random(10)));
+        }
+
+        $order->refresh()->load(['items', 'downloads']);
+
+        return response()->json(['order' => $order->toApiArray()]);
+    }
+
+    public function webhookRazorpay(Request $request): JsonResponse
+    {
+        $secret = (string) config('haru.razorpay.webhook_secret');
+        $signature = (string) $request->header('X-Razorpay-Signature', '');
+        $rawBody = $request->getContent();
+
+        if (! empty($secret) && ! str_contains($secret, 'DUMMY')) {
+            $expected = hash_hmac('sha256', $rawBody, $secret);
+            if (! hash_equals($expected, $signature)) {
+                return response()->json(['error' => 'Invalid webhook signature.'], 401);
+            }
+        }
+
+        $payload = $request->all();
+        $eventId = (string) ($request->header('X-Razorpay-Event-Id') ?: ($payload['event'] ?? 'evt') . '_' . md5($rawBody));
+
+        if (RazorpayWebhook::where('event_id', $eventId)->exists()) {
+            return response()->json(['ok' => true, 'duplicate' => true]);
+        }
+
+        $rzpOrderId = $payload['payload']['payment']['entity']['order_id'] ?? null;
+        $rzpPaymentId = $payload['payload']['payment']['entity']['id'] ?? null;
+        $event = (string) ($payload['event'] ?? 'unknown');
+
+        RazorpayWebhook::create([
+            'event_id' => $eventId,
+            'event' => $event,
+            'razorpay_order_id' => $rzpOrderId,
+            'payload' => $payload,
+            'processed_at' => now(),
+        ]);
+
+        if ($event === 'payment.captured' && $rzpOrderId) {
+            $order = Order::with(['items.product', 'downloads'])->where('razorpay_order_id', $rzpOrderId)->first();
+            if ($order && $order->status !== 'paid') {
+                $this->markOrderPaid($order, $rzpPaymentId ?: ('pay_' . Str::random(10)));
+            }
+        }
+
+        return response()->json(['ok' => true]);
+    }
+
+    public function mine(Request $request): JsonResponse
+    {
+        $orders = Order::with(['items', 'downloads'])
+            ->where('user_id', $request->user()->id)
+            ->latest()
+            ->get()
+            ->map(fn (Order $o) => $o->toApiArray())
+            ->values();
+
+        return response()->json(['orders' => $orders]);
+    }
+
+    public function download(Request $request, string $token): BinaryFileResponse|JsonResponse
+    {
+        $user = $request->user();
+        $grant = DownloadGrant::with(['order', 'product'])->where('token', $token)->first();
+
+        if (! $grant || ! $grant->order) {
+            return response()->json(['error' => 'Download link not found.'], 404);
+        }
+
+        if ($grant->order->user_id !== $user->id && $user->role !== 'admin') {
+            return response()->json(['error' => 'You do not have permission to download this file.'], 403);
+        }
+
+        if ($grant->order->status !== 'paid') {
+            return response()->json(['error' => 'Order is not paid or has been refunded.'], 403);
+        }
+
+        if ($grant->expires_at->isPast()) {
+            return response()->json(['error' => 'Download link has expired. Contact support to reset.'], 403);
+        }
+
+        if ($grant->downloads_used >= $grant->max_downloads) {
+            return response()->json(['error' => 'Download limit reached for this file.'], 403);
+        }
+
+        $product = $grant->product;
+        $filename = basename($product?->pdf_filename ?: (($product?->slug ?: 'haru-edition') . '.pdf'));
+        $path = Storage::disk('local')->path("pdfs/{$filename}");
+
+        if (! file_exists($path)) {
+            return response()->json(['error' => 'PDF file missing on server.'], 404);
+        }
+
+        $grant->increment('downloads_used');
+
+        return response()->download($path, $filename, [
+            'Content-Type' => 'application/pdf',
+        ]);
+    }
+
+    private function markOrderPaid(Order $order, string $paymentId): void
+    {
+        DB::transaction(function () use ($order, $paymentId) {
+            $order->status = 'paid';
+            $order->razorpay_payment_id = $paymentId;
+            $order->save();
+
+            foreach ($order->items as $item) {
+                $p = $item->product;
+                DownloadGrant::create([
+                    'token' => 'dl_' . Str::random(32),
+                    'order_id' => $order->id,
+                    'product_id' => $p?->id,
+                    'product_external_id' => $item->product_external_id,
+                    'product_title' => $item->title,
+                    'format' => $item->format,
+                    'file_size' => $p?->file_size ?? '2 MB',
+                    'expires_at' => now()->addDays(30),
+                    'max_downloads' => 5,
+                    'downloads_used' => 0,
+                    'art' => $p?->art ?? 'planner-daily',
+                ]);
+            }
+
+            $crm = CrmCustomer::firstOrNew(['email' => $order->customer_email]);
+            if (! $crm->exists) {
+                $crm->external_id = 'cust-' . time() . '-' . substr(bin2hex(random_bytes(2)), 0, 4);
+                $crm->name = $order->customer_name;
+                $crm->segment = 'New Customer';
+                $crm->tags = ['Buyer'];
+                $crm->notes = '';
+                $crm->orders_count = 0;
+                $crm->lifetime_spend = 0;
+                $crm->newsletter_consent = false;
+            }
+            $crm->orders_count += 1;
+            $crm->lifetime_spend += (int) $order->total;
+            $crm->segment = $crm->orders_count > 1 ? 'Repeat Buyer' : $crm->segment;
+            $crm->last_active = now('Asia/Kolkata')->format('d M Y');
+            $crm->save();
+
+            EmailLog::create([
+                'external_id' => 'eml-' . time() . '-' . substr(bin2hex(random_bytes(2)), 0, 4),
+                'to' => $order->customer_email,
+                'subject' => "Your Haru downloads are ready — {$order->order_number}",
+                'category' => 'Order Receipt',
+                'body_preview' => "Total ₹{$order->total} · Signed links valid for 30 days.",
+                'sent_at_label' => now('Asia/Kolkata')->format('d M, H:i'),
+            ]);
+
+            ActivityLog::record('Orders', "Order {$order->order_number} paid (₹{$order->total})");
+        });
+    }
+}

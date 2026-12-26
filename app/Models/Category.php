@@ -1,0 +1,25 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class Category extends Model
+{
+    protected $fillable = [
+        'slug', 'name', 'korean', 'description', 'bg_class', 'art', 'image_url', 'sort_order',
+    ];
+
+    public function toApiArray(): array
+    {
+        return [
+            'slug' => $this->slug,
+            'name' => $this->name,
+            'korean' => $this->korean ?? '',
+            'description' => $this->description ?? '',
+            'bgClass' => $this->bg_class,
+            'art' => $this->art,
+            'imageUrl' => $this->image_url,
+        ];
+    }
+}
