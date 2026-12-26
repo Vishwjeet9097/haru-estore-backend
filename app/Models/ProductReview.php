@@ -4,9 +4,11 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class ProductReview extends Model
 {
+    use SoftDeletes;
     protected $fillable = [
         'external_id', 'product_id', 'user_id', 'author', 'author_email',
         'rating', 'date_label', 'comment', 'verified_buyer', 'approved',

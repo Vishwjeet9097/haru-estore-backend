@@ -42,7 +42,8 @@ class CatalogController extends Controller
             ->values();
 
         $posts = JournalPost::where('published', true)
-            ->orderBy('id')
+            ->orderByDesc('featured')
+            ->orderByDesc('id')
             ->get()
             ->map(fn (JournalPost $post) => $post->toApiArray())
             ->values();
@@ -72,6 +73,8 @@ class CatalogController extends Controller
             'legalPages' => $legalPages,
             'coupons' => $coupons,
             'settings' => $settings,
+            'uiConfig' => SiteSetting::getUiConfig(),
+            'menus' => SiteSetting::getMenus(),
         ]);
     }
 

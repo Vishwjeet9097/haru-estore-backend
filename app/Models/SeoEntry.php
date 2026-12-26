@@ -3,9 +3,11 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class SeoEntry extends Model
 {
+    use SoftDeletes;
     protected $fillable = [
         'external_id', 'page_key', 'slug', 'meta_title', 'meta_description',
         'canonical_url', 'og_image', 'schema_type', 'noindex',

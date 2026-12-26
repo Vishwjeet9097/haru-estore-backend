@@ -3,9 +3,11 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Category extends Model
 {
+    use SoftDeletes;
     protected $fillable = [
         'slug', 'name', 'korean', 'description', 'bg_class', 'art', 'image_url', 'sort_order',
     ];

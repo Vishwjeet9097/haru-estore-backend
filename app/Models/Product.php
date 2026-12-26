@@ -4,9 +4,11 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Product extends Model
 {
+    use SoftDeletes;
     protected $fillable = [
         'external_id', 'slug', 'product_key', 'title', 'subtitle', 'category',
         'price', 'compare_at_price', 'sale_price', 'format', 'file_size', 'pages',

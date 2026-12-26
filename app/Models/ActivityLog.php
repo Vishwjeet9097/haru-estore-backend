@@ -3,9 +3,11 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class ActivityLog extends Model
 {
+    use SoftDeletes;
     protected $fillable = ['external_id', 'actor', 'action', 'timestamp_label'];
 
     public function toApiArray(): array

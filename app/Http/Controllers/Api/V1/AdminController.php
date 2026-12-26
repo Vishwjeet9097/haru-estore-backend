@@ -8,6 +8,7 @@ use App\Models\Coupon;
 use App\Models\CrmCustomer;
 use App\Models\DeletionRequest;
 use App\Models\EmailLog;
+use App\Models\JournalPost;
 use App\Models\NewsletterLead;
 use App\Models\Order;
 use App\Models\Product;
@@ -44,7 +45,19 @@ class AdminController extends Controller
                 'permissions' => $u->staff_permissions ?: 'Full store access',
             ])->values(),
             'settings' => SiteSetting::getSettings(),
+            'uiConfig' => SiteSetting::getUiConfig(),
+            'menus' => SiteSetting::getMenus(),
+            'posts' => JournalPost::orderByDesc('featured')->orderByDesc('id')->get()->map(fn (JournalPost $p) => $p->toApiArray())->values(),
             'usersCount' => User::where('role', 'customer')->count(),
+            'trashCounts' => [
+                'products' => Product::onlyTrashed()->count(),
+                'coupons' => Coupon::onlyTrashed()->count(),
+                'posts' => JournalPost::onlyTrashed()->count(),
+                'customers' => CrmCustomer::onlyTrashed()->count(),
+                'tickets' => SupportTicket::onlyTrashed()->count(),
+                'leads' => NewsletterLead::onlyTrashed()->count(),
+                'redirects' => RedirectRule::onlyTrashed()->count(),
+            ],
         ]);
     }
 
@@ -192,17 +205,31 @@ class AdminController extends Controller
         ]);
 
         $code = strtoupper(trim($data['code']));
-        if (Coupon::where('code', $code)->exists()) {
+        $existing = Coupon::withTrashed()->where('code', $code)->first();
+        if ($existing && ! $existing->trashed()) {
             return response()->json(['error' => "Coupon {$code} already exists."], 422);
         }
 
-        $coupon = Coupon::create([
-            'code' => $code,
-            'discount_percent' => (int) $data['discountPercent'],
-            'min_order' => (int) $data['minOrder'],
-            'description' => trim($data['description'] ?? ''),
-            'active' => true,
-        ]);
+        if ($existing && $existing->trashed()) {
+            $existing->restore();
+            $existing->update([
+                'discount_percent' => (int) $data['discountPercent'],
+                'min_order' => (int) $data['minOrder'],
+                'description' => trim($data['description'] ?? ''),
+                'active' => true,
+            ]);
+            $coupon = $existing->fresh();
+        } else {
+            $coupon = Coupon::create([
+                'code' => $code,
+                'discount_percent' => (int) $data['discountPercent'],
+                'min_order' => (int) $data['minOrder'],
+                'description' => trim($data['description'] ?? ''),
+                'active' => true,
+            ]);
+        }
+
+        ActivityLog::record('Admin', "Created coupon: {$coupon->code}");
 
         return response()->json(['coupon' => $coupon->toApiArray()], 201);
     }
@@ -240,22 +267,36 @@ class AdminController extends Controller
         ]);
 
         $email = strtolower(trim($data['email']));
-        if (CrmCustomer::where('email', $email)->exists()) {
+        $existingCustomer = CrmCustomer::withTrashed()->where('email', $email)->first();
+        if ($existingCustomer && ! $existingCustomer->trashed()) {
             return response()->json(['error' => 'Customer with this email already exists in CRM.'], 422);
         }
 
-        $customer = CrmCustomer::create([
-            'external_id' => 'cust-' . time() . '-' . substr(bin2hex(random_bytes(2)), 0, 4),
-            'name' => strip_tags(trim($data['name'])),
-            'email' => $email,
-            'segment' => $data['segment'],
-            'tags' => $data['tags'] ?? [],
-            'notes' => $data['notes'] ?? '',
-            'orders_count' => 0,
-            'lifetime_spend' => 0,
-            'last_active' => now('Asia/Kolkata')->format('d M Y'),
-            'newsletter_consent' => (bool) ($data['newsletterConsent'] ?? false),
-        ]);
+        if ($existingCustomer && $existingCustomer->trashed()) {
+            $existingCustomer->restore();
+            $existingCustomer->update([
+                'name' => strip_tags(trim($data['name'])),
+                'segment' => $data['segment'],
+                'tags' => $data['tags'] ?? [],
+                'notes' => $data['notes'] ?? '',
+                'last_active' => now('Asia/Kolkata')->format('d M Y'),
+                'newsletter_consent' => (bool) ($data['newsletterConsent'] ?? false),
+            ]);
+            $customer = $existingCustomer->fresh();
+        } else {
+            $customer = CrmCustomer::create([
+                'external_id' => 'cust-' . time() . '-' . substr(bin2hex(random_bytes(2)), 0, 4),
+                'name' => strip_tags(trim($data['name'])),
+                'email' => $email,
+                'segment' => $data['segment'],
+                'tags' => $data['tags'] ?? [],
+                'notes' => $data['notes'] ?? '',
+                'orders_count' => 0,
+                'lifetime_spend' => 0,
+                'last_active' => now('Asia/Kolkata')->format('d M Y'),
+                'newsletter_consent' => (bool) ($data['newsletterConsent'] ?? false),
+            ]);
+        }
 
         return response()->json(['customer' => $customer->toApiArray()], 201);
     }
@@ -421,14 +462,24 @@ class AdminController extends Controller
             'statusCode' => ['nullable', 'in:301,302'],
         ]);
 
-        $rule = RedirectRule::updateOrCreate(
-            ['from_path' => '/' . ltrim($data['fromPath'], '/')],
-            [
-                'external_id' => 'red-' . time(),
+        $fromPath = '/' . ltrim($data['fromPath'], '/');
+        $rule = RedirectRule::withTrashed()->where('from_path', $fromPath)->first();
+        if ($rule) {
+            if ($rule->trashed()) {
+                $rule->restore();
+            }
+            $rule->update([
                 'to_path' => $data['toPath'],
                 'status_code' => (int) ($data['statusCode'] ?? 301),
-            ]
-        );
+            ]);
+        } else {
+            $rule = RedirectRule::create([
+                'external_id' => 'red-' . time(),
+                'from_path' => $fromPath,
+                'to_path' => $data['toPath'],
+                'status_code' => (int) ($data['statusCode'] ?? 301),
+            ]);
+        }
 
         return response()->json(['redirect' => $rule->toApiArray()], 201);
     }
@@ -444,8 +495,108 @@ class AdminController extends Controller
         Product::where('is_demo', true)->delete();
         ProductReview::where('is_demo', true)->delete();
         Order::where('is_demo', true)->delete();
-        ActivityLog::record('Maintenance', 'Purged sample/demo records');
+        ActivityLog::record('Maintenance', 'Soft-deleted sample/demo records');
 
         return response()->json(['ok' => true]);
+    }
+
+    public function trashIndex(Request $request): JsonResponse
+    {
+        $type = $request->query('type', 'all');
+        $items = [];
+
+        $append = function (string $kind, $rows, callable $map) use (&$items, $type) {
+            if ($type !== 'all' && $type !== $kind) {
+                return;
+            }
+            foreach ($rows as $row) {
+                $items[] = $map($row);
+            }
+        };
+
+        $append('products', Product::onlyTrashed()->latest('deleted_at')->get(), fn (Product $p) => [
+            'type' => 'products',
+            'id' => $p->external_id,
+            'title' => $p->title,
+            'subtitle' => "{$p->category} · ₹{$p->price}",
+            'deletedAt' => $p->deleted_at?->toIso8601String(),
+        ]);
+        $append('coupons', Coupon::onlyTrashed()->latest('deleted_at')->get(), fn (Coupon $c) => [
+            'type' => 'coupons',
+            'id' => $c->code,
+            'title' => $c->code,
+            'subtitle' => "{$c->discount_percent}% off · Min ₹{$c->min_order}",
+            'deletedAt' => $c->deleted_at?->toIso8601String(),
+        ]);
+        $append('posts', JournalPost::onlyTrashed()->latest('deleted_at')->get(), fn (JournalPost $p) => [
+            'type' => 'posts',
+            'id' => $p->external_id,
+            'title' => $p->title,
+            'subtitle' => "{$p->category} · /journal/{$p->slug}",
+            'deletedAt' => $p->deleted_at?->toIso8601String(),
+        ]);
+        $append('customers', CrmCustomer::onlyTrashed()->latest('deleted_at')->get(), fn (CrmCustomer $c) => [
+            'type' => 'customers',
+            'id' => $c->external_id,
+            'title' => $c->name,
+            'subtitle' => "{$c->email} · {$c->segment}",
+            'deletedAt' => $c->deleted_at?->toIso8601String(),
+        ]);
+        $append('tickets', SupportTicket::onlyTrashed()->latest('deleted_at')->get(), fn (SupportTicket $t) => [
+            'type' => 'tickets',
+            'id' => $t->external_id,
+            'title' => $t->subject,
+            'subtitle' => "{$t->name} ({$t->email})",
+            'deletedAt' => $t->deleted_at?->toIso8601String(),
+        ]);
+        $append('leads', NewsletterLead::onlyTrashed()->latest('deleted_at')->get(), fn (NewsletterLead $l) => [
+            'type' => 'leads',
+            'id' => $l->external_id,
+            'title' => $l->name,
+            'subtitle' => "{$l->email} · {$l->source}",
+            'deletedAt' => $l->deleted_at?->toIso8601String(),
+        ]);
+        $append('redirects', RedirectRule::onlyTrashed()->latest('deleted_at')->get(), fn (RedirectRule $r) => [
+            'type' => 'redirects',
+            'id' => $r->external_id,
+            'title' => "{$r->from_path} → {$r->to_path}",
+            'subtitle' => "HTTP {$r->status_code}",
+            'deletedAt' => $r->deleted_at?->toIso8601String(),
+        ]);
+
+        usort($items, static fn (array $a, array $b) => strcmp((string) ($b['deletedAt'] ?? ''), (string) ($a['deletedAt'] ?? '')));
+
+        return response()->json(['items' => $items]);
+    }
+
+    public function restoreTrash(string $type, string $id): JsonResponse
+    {
+        $restored = match ($type) {
+            'products' => $this->restoreRecord(Product::onlyTrashed()->where('external_id', $id)->first(), fn (Product $p) => ['product' => $p->toAdminArray()], "Restored product {$id}"),
+            'coupons' => $this->restoreRecord(Coupon::onlyTrashed()->where('code', strtoupper($id))->first(), fn (Coupon $c) => ['coupon' => $c->toApiArray()], "Restored coupon {$id}"),
+            'posts' => $this->restoreRecord(JournalPost::onlyTrashed()->where('external_id', $id)->first(), fn (JournalPost $p) => ['post' => $p->toApiArray()], "Restored journal post {$id}"),
+            'customers' => $this->restoreRecord(CrmCustomer::onlyTrashed()->where('external_id', $id)->first(), fn (CrmCustomer $c) => ['customer' => $c->toApiArray()], "Restored customer {$id}"),
+            'tickets' => $this->restoreRecord(SupportTicket::onlyTrashed()->where('external_id', $id)->first(), fn (SupportTicket $t) => ['ticket' => $t->toApiArray()], "Restored ticket {$id}"),
+            'leads' => $this->restoreRecord(NewsletterLead::onlyTrashed()->where('external_id', $id)->first(), fn (NewsletterLead $l) => ['lead' => $l->toApiArray()], "Restored lead {$id}"),
+            'redirects' => $this->restoreRecord(RedirectRule::onlyTrashed()->where('external_id', $id)->first(), fn (RedirectRule $r) => ['redirect' => $r->toApiArray()], "Restored redirect {$id}"),
+            default => null,
+        };
+
+        if ($restored === null) {
+            return response()->json(['error' => 'Trash item not found.'], 404);
+        }
+
+        return response()->json($restored);
+    }
+
+    private function restoreRecord($model, callable $payload, string $activityAction): ?array
+    {
+        if (! $model) {
+            return null;
+        }
+        $model->restore();
+        ActivityLog::record('Admin', $activityAction);
+
+        return array_merge(['ok' => true], $payload($model));
     }
 }

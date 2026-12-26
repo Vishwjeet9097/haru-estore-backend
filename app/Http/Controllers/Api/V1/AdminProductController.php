@@ -71,7 +71,7 @@ class AdminProductController extends Controller
 
         $baseSlug = Str::slug($data['slug'] ?: $data['title']);
         $slug = $baseSlug ?: 'product-' . time();
-        while (Product::where('slug', $slug)->exists()) {
+        while (Product::withTrashed()->where('slug', $slug)->exists()) {
             $slug = $baseSlug . '-' . substr(bin2hex(random_bytes(2)), 0, 4);
         }
 
@@ -211,7 +211,11 @@ class AdminProductController extends Controller
 
         $copy = $source->replicate();
         $copy->external_id = 'prod-' . time() . '-' . substr(bin2hex(random_bytes(2)), 0, 4);
-        $copy->slug = $source->slug . '-copy-' . substr(bin2hex(random_bytes(2)), 0, 3);
+        $copySlug = $source->slug . '-copy-' . substr(bin2hex(random_bytes(2)), 0, 3);
+        while (Product::withTrashed()->where('slug', $copySlug)->exists()) {
+            $copySlug = $source->slug . '-copy-' . substr(bin2hex(random_bytes(2)), 0, 4);
+        }
+        $copy->slug = $copySlug;
         $copy->title = $source->title . ' (Copy)';
         $copy->publish_status = 'draft';
         $copy->save();

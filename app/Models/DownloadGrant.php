@@ -4,9 +4,11 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class DownloadGrant extends Model
 {
+    use SoftDeletes;
     protected $fillable = [
         'token', 'order_id', 'product_id', 'product_external_id', 'product_title',
         'format', 'file_size', 'expires_at', 'max_downloads', 'downloads_used', 'art',

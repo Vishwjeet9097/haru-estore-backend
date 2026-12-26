@@ -3,9 +3,11 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class CrmCustomer extends Model
 {
+    use SoftDeletes;
     protected $fillable = [
         'external_id', 'name', 'email', 'segment', 'tags', 'notes',
         'orders_count', 'lifetime_spend', 'last_active', 'newsletter_consent',

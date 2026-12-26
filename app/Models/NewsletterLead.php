@@ -3,9 +3,11 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class NewsletterLead extends Model
 {
+    use SoftDeletes;
     protected $fillable = [
         'external_id', 'name', 'email', 'source', 'consent_18_plus',
         'marketing_consent', 'unlocked_product', 'date_label',

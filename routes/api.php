@@ -3,15 +3,21 @@
 use App\Http\Controllers\Api\V1\AccountController;
 use App\Http\Controllers\Api\V1\AdminAiController;
 use App\Http\Controllers\Api\V1\AdminController;
+use App\Http\Controllers\Api\V1\AdminJournalController;
 use App\Http\Controllers\Api\V1\AdminProductController;
+use App\Http\Controllers\Api\V1\AdminUiController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CatalogController;
 use App\Http\Controllers\Api\V1\OrderController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->middleware('e2ee')->group(function () {
-    // Public Catalog, Previews & Freebies
+    // Public Catalog, Previews, UI Config, Menus, Blog & Freebies
     Route::get('/catalog', [CatalogController::class, 'index']);
+    Route::get('/ui-config', [AdminUiController::class, 'publicUiConfig']);
+    Route::get('/menus', [AdminUiController::class, 'publicMenus']);
+    Route::get('/blog', [AdminJournalController::class, 'publicIndex']);
+    Route::get('/blog/{slug}', [AdminJournalController::class, 'publicShow']);
     Route::get('/products/{slug}', [CatalogController::class, 'showProduct']);
     Route::get('/previews/{slug}/{page}', [CatalogController::class, 'preview']);
     Route::post('/freebies/{slug}/unlock', [CatalogController::class, 'unlockFreebie'])->middleware('throttle:20,1');
@@ -99,6 +105,20 @@ Route::prefix('v1')->middleware('e2ee')->group(function () {
         Route::post('/orders/{id}/reset-downloads', [AdminController::class, 'resetOrderDownloads']);
 
         Route::patch('/settings', [AdminController::class, 'updateSettings']);
+        Route::get('/ui-config', [AdminUiController::class, 'showUiConfig']);
+        Route::put('/ui-config', [AdminUiController::class, 'updateUiConfig']);
+        Route::get('/menus', [AdminUiController::class, 'showMenus']);
+        Route::put('/menus', [AdminUiController::class, 'updateMenus']);
+
+        Route::get('/posts', [AdminJournalController::class, 'index']);
+        Route::post('/posts', [AdminJournalController::class, 'store']);
+        Route::patch('/posts/{id}', [AdminJournalController::class, 'update']);
+        Route::delete('/posts/{id}', [AdminJournalController::class, 'destroy']);
+        Route::post('/posts/{id}/restore', [AdminJournalController::class, 'restore']);
+
+        Route::get('/trash', [AdminController::class, 'trashIndex']);
+        Route::post('/trash/{type}/{id}/restore', [AdminController::class, 'restoreTrash']);
+
         Route::patch('/seo/{id}', [AdminController::class, 'updateSeo']);
         Route::post('/redirects', [AdminController::class, 'createRedirect']);
         Route::delete('/redirects/{id}', [AdminController::class, 'deleteRedirect']);

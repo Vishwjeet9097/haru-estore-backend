@@ -3,9 +3,11 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class SupportTicket extends Model
 {
+    use SoftDeletes;
     protected $fillable = [
         'external_id', 'subject', 'name', 'email', 'order_ref',
         'message', 'status', 'reply', 'follow_up_date', 'date_label',
