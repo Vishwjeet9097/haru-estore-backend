@@ -150,12 +150,31 @@ class AdminController extends Controller
             ];
         }
 
+        // Grouped series tailored to the Revenue Analytics capsule-bar + trend-line chart
+        $bucketSize = $period === 'week' ? 1 : ($period === 'quarter' ? 15 : 5);
+        $series = [];
+        foreach (array_chunk($trend, $bucketSize) as $idx => $chunk) {
+            $first = $chunk[0] ?? null;
+            $last = $chunk[count($chunk) - 1] ?? $first;
+            $label = $first
+                ? ($bucketSize === 1 ? $first['label'] : ($first['label'] === $last['label'] ? $first['label'] : "{$first['label']}–{$last['label']}"))
+                : "P{$idx}";
+            $series[] = [
+                'key' => $first['date'] ?? "bucket-{$idx}",
+                'label' => $label,
+                'revenue' => array_sum(array_column($chunk, 'revenue')),
+                'orders' => array_sum(array_column($chunk, 'orders')),
+            ];
+        }
+
         return response()->json([
             'period' => $period,
             'timezone' => 'Asia/Kolkata',
             'summary' => [
                 'totalRevenue' => $totalRevenue,
                 'paidOrdersCount' => $paidCount,
+                'failedOrdersCount' => $orders->where('status', 'failed')->count(),
+                'pendingOrdersCount' => $orders->where('status', 'pending')->count(),
                 'avgOrderValue' => $avgOrder,
                 'refundRate' => $refundRate,
                 'publishedProductsCount' => $products->where('publish_status', 'published')->count(),
@@ -192,6 +211,7 @@ class AdminController extends Controller
                 'freebieUnlock' => NewsletterLead::where('source', 'Free Download Unlock')->count(),
             ],
             'dailyTrend' => $trend,
+            'series' => $series,
         ]);
     }
 
@@ -202,31 +222,50 @@ class AdminController extends Controller
             'discountPercent' => ['required', 'integer', 'min:1', 'max:95'],
             'minOrder' => ['required', 'integer', 'min:0'],
             'description' => ['nullable', 'string', 'max:255'],
+            'startsAt' => ['nullable', 'date'],
+            'endsAt' => ['nullable', 'date', 'after_or_equal:startsAt'],
+            'usageLimit' => ['nullable', 'integer', 'min:1'],
+            'perUserLimit' => ['nullable', 'integer', 'min:1'],
+            'applicableProductIds' => ['nullable', 'array'],
+            'applicableProductIds.*' => ['string', 'max:100'],
+            'isWelcome' => ['nullable', 'boolean'],
         ]);
 
-        $code = strtoupper(trim($data['code']));
+        $code = Coupon::normalizeCode($data['code']);
+        if (strlen($code) < 2) {
+            return response()->json(['error' => 'Coupon code must contain at least 2 characters.'], 422);
+        }
+
         $existing = Coupon::withTrashed()->where('code', $code)->first();
         if ($existing && ! $existing->trashed()) {
             return response()->json(['error' => "Coupon {$code} already exists."], 422);
         }
 
+        $isWelcome = (bool) ($data['isWelcome'] ?? false);
+        if ($isWelcome) {
+            // Only one active welcome popup coupon at a time
+            Coupon::where('is_welcome', true)->update(['is_welcome' => false]);
+        }
+
+        $payload = [
+            'discount_percent' => (int) $data['discountPercent'],
+            'min_order' => (int) $data['minOrder'],
+            'description' => trim($data['description'] ?? ''),
+            'active' => true,
+            'is_welcome' => $isWelcome,
+            'starts_at' => $data['startsAt'] ?? null,
+            'ends_at' => $data['endsAt'] ?? null,
+            'usage_limit' => $data['usageLimit'] ?? null,
+            'per_user_limit' => $isWelcome ? 1 : ($data['perUserLimit'] ?? null),
+            'applicable_product_ids' => null,
+        ];
+
         if ($existing && $existing->trashed()) {
             $existing->restore();
-            $existing->update([
-                'discount_percent' => (int) $data['discountPercent'],
-                'min_order' => (int) $data['minOrder'],
-                'description' => trim($data['description'] ?? ''),
-                'active' => true,
-            ]);
+            $existing->update($payload);
             $coupon = $existing->fresh();
         } else {
-            $coupon = Coupon::create([
-                'code' => $code,
-                'discount_percent' => (int) $data['discountPercent'],
-                'min_order' => (int) $data['minOrder'],
-                'description' => trim($data['description'] ?? ''),
-                'active' => true,
-            ]);
+            $coupon = Coupon::create(array_merge(['code' => $code, 'used_count' => 0], $payload));
         }
 
         ActivityLog::record('Admin', "Created coupon: {$coupon->code}");
@@ -236,13 +275,51 @@ class AdminController extends Controller
 
     public function updateCoupon(Request $request, string $code): JsonResponse
     {
-        $coupon = Coupon::where('code', strtoupper($code))->first();
+        $normalized = Coupon::normalizeCode($code);
+        $coupon = Coupon::where('code', $normalized)->first();
         if (! $coupon) {
             return response()->json(['error' => 'Coupon not found.'], 404);
         }
 
         if ($request->has('active')) {
             $coupon->active = (bool) $request->boolean('active');
+        }
+        if ($request->has('isWelcome')) {
+            $flag = (bool) $request->boolean('isWelcome');
+            if ($flag) {
+                Coupon::where('id', '!=', $coupon->id)->where('is_welcome', true)->update(['is_welcome' => false]);
+                $coupon->per_user_limit = 1;
+            }
+            $coupon->is_welcome = $flag;
+        }
+        if ($request->has('discountPercent')) {
+            $coupon->discount_percent = max(1, min(95, (int) $request->input('discountPercent')));
+        }
+        if ($request->has('minOrder')) {
+            $coupon->min_order = max(0, (int) $request->input('minOrder'));
+        }
+        if ($request->has('description')) {
+            $coupon->description = trim((string) $request->input('description'));
+        }
+        if ($request->has('startsAt')) {
+            $coupon->starts_at = $request->input('startsAt') ?: null;
+        }
+        if ($request->has('endsAt')) {
+            $coupon->ends_at = $request->input('endsAt') ?: null;
+        }
+        if ($request->has('usageLimit')) {
+            $val = $request->input('usageLimit');
+            $coupon->usage_limit = ($val === null || $val === '') ? null : max(1, (int) $val);
+        }
+        if ($request->has('perUserLimit')) {
+            $val = $request->input('perUserLimit');
+            $coupon->per_user_limit = ($val === null || $val === '') ? null : max(1, (int) $val);
+        }
+        if ($request->has('applicableProductIds')) {
+            $ids = $request->input('applicableProductIds');
+            $coupon->applicable_product_ids = is_array($ids) && count($ids) > 0
+                ? array_values(array_unique(array_filter($ids)))
+                : null;
         }
         $coupon->save();
 
@@ -251,7 +328,7 @@ class AdminController extends Controller
 
     public function deleteCoupon(string $code): JsonResponse
     {
-        Coupon::where('code', strtoupper($code))->delete();
+        Coupon::where('code', Coupon::normalizeCode($code))->delete();
         return response()->json(['ok' => true]);
     }
 

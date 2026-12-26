@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\AdminAiController;
 use App\Http\Controllers\Api\V1\AdminController;
 use App\Http\Controllers\Api\V1\AdminJournalController;
 use App\Http\Controllers\Api\V1\AdminProductController;
+use App\Http\Controllers\Api\V1\AdminResearchController;
 use App\Http\Controllers\Api\V1\AdminUiController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CatalogController;
@@ -38,7 +39,8 @@ Route::prefix('v1')->middleware('e2ee')->group(function () {
     Route::post('/auth/resend-verification', [AuthController::class, 'resendVerification'])->middleware(['auth:sanctum', 'throttle:3,1']);
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
     Route::post('/auth/logout', [AuthController::class, 'logout']);
-    Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:5,1');
+    Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:10,1');
+    Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:10,1');
     Route::post('/auth/demo-login', [AuthController::class, 'demoLogin'])->middleware('throttle:10,1');
     Route::post('/auth/demo-google', [AuthController::class, 'demoGoogle'])->middleware('throttle:10,1');
     Route::get('/auth/google/url', [AuthController::class, 'googleUrl']);
@@ -51,6 +53,8 @@ Route::prefix('v1')->middleware('e2ee')->group(function () {
 
     // Payments & Razorpay Webhook
     Route::get('/payments/config', [OrderController::class, 'paymentConfig']);
+    Route::get('/coupons/welcome', [OrderController::class, 'welcomeCoupon']);
+    Route::post('/coupons/welcome/claim', [OrderController::class, 'claimWelcomeCoupon'])->middleware('throttle:10,1');
     Route::post('/coupons/validate', [OrderController::class, 'validateCoupon'])->middleware('throttle:30,1');
     Route::post('/webhooks/razorpay', [OrderController::class, 'webhookRazorpay']);
 
@@ -85,6 +89,19 @@ Route::prefix('v1')->middleware('e2ee')->group(function () {
         // AI Suggest & Assistant
         Route::post('/ai/suggest-from-pdf', [AdminAiController::class, 'suggestFromPdf']);
         Route::post('/ai/generate', [AdminAiController::class, 'generate']);
+
+        // Resumable AI Research Jobs & Product Suggestions (Client-driven — no cron required)
+        Route::get('/ai/settings', [AdminResearchController::class, 'settings']);
+        Route::put('/ai/settings', [AdminResearchController::class, 'updateSettings']);
+        Route::get('/ai/jobs', [AdminResearchController::class, 'jobsIndex']);
+        Route::get('/ai/jobs/{uuid}', [AdminResearchController::class, 'showJob']);
+        Route::post('/ai/jobs/pdf-suggest', [AdminResearchController::class, 'createPdfSuggestJob'])->middleware('throttle:15,1');
+        Route::post('/ai/jobs/product-ideas', [AdminResearchController::class, 'createProductIdeasJob'])->middleware('throttle:10,1');
+        Route::post('/ai/jobs/{uuid}/advance', [AdminResearchController::class, 'advanceJob'])->middleware('throttle:60,1');
+        Route::post('/ai/jobs/{uuid}/retry', [AdminResearchController::class, 'retryJob']);
+        Route::post('/ai/jobs/{uuid}/cancel', [AdminResearchController::class, 'cancelJob']);
+        Route::get('/ai/reports', [AdminResearchController::class, 'reportsIndex']);
+        Route::delete('/ai/reports/{uuid}', [AdminResearchController::class, 'deleteReport']);
 
         // Coupons, Customers, Leads, Tickets, Reviews, Orders, Settings, SEO
         Route::post('/coupons', [AdminController::class, 'createCoupon']);

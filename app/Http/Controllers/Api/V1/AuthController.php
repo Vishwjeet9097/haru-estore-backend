@@ -241,18 +241,109 @@ class AuthController extends Controller
         ]);
 
         $email = strtolower(trim($data['email']));
-        EmailLog::create([
-            'external_id' => 'eml-' . time() . '-' . substr(bin2hex(random_bytes(2)), 0, 4),
-            'to' => $email,
-            'subject' => 'Password reset instructions — Haru eStore',
-            'category' => 'Password Reset',
-            'body_preview' => 'A password reset link was requested for this account.',
-            'sent_at_label' => now('Asia/Kolkata')->format('d M, H:i'),
-        ]);
+        $cooldownSeconds = 90;
+
+        $existing = \Illuminate\Support\Facades\DB::table('password_reset_tokens')
+            ->where('email', $email)
+            ->first();
+
+        if ($existing && $existing->created_at) {
+            $elapsed = (int) now()->diffInSeconds(\Illuminate\Support\Carbon::parse($existing->created_at), true);
+            $createdAt = \Illuminate\Support\Carbon::parse($existing->created_at);
+            if ($createdAt->gt(now()->subSeconds($cooldownSeconds))) {
+                $retryAfter = max(1, $cooldownSeconds - $elapsed);
+
+                return response()->json([
+                    'error' => "Please wait {$retryAfter}s before requesting another reset link.",
+                    'retryAfter' => $retryAfter,
+                ], 429);
+            }
+        }
+
+        $user = User::where('email', $email)->first();
+        if ($user) {
+            $plainToken = Str::random(64);
+            \Illuminate\Support\Facades\DB::table('password_reset_tokens')->updateOrInsert(
+                ['email' => $email],
+                [
+                    'token' => Hash::make($plainToken),
+                    'created_at' => now(),
+                ]
+            );
+
+            $frontendUrl = rtrim((string) config('haru.frontend_url', 'http://localhost:3000'), '/');
+            $resetUrl = "{$frontendUrl}/account?reset_token=" . urlencode($plainToken) . '&email=' . urlencode($email);
+
+            $userId = $user->id;
+            dispatch(static function () use ($userId, $resetUrl) {
+                $fresh = User::find($userId);
+                if ($fresh) {
+                    app(\App\Services\HaruMailer::class)->sendPasswordReset($fresh, $resetUrl);
+                }
+            })->afterResponse();
+        } else {
+            // Track cooldown timestamp even for unknown emails to avoid enumeration
+            \Illuminate\Support\Facades\DB::table('password_reset_tokens')->updateOrInsert(
+                ['email' => $email],
+                [
+                    'token' => Hash::make(Str::random(64)),
+                    'created_at' => now(),
+                ]
+            );
+        }
 
         return response()->json([
             'ok' => true,
-            'message' => "If an account matches {$email}, reset instructions have been recorded.",
+            'cooldownSeconds' => $cooldownSeconds,
+            'message' => "If an account matches {$email}, we've sent a password reset link. Check your inbox (and spam folder).",
+        ]);
+    }
+
+    public function resetPassword(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => ['required', 'email', 'max:160'],
+            'token' => ['required', 'string', 'min:20', 'max:255'],
+            'password' => ['required', 'string', 'min:6', 'max:120'],
+            'passwordConfirmation' => ['required', 'same:password'],
+        ]);
+
+        $email = strtolower(trim($data['email']));
+        $row = \Illuminate\Support\Facades\DB::table('password_reset_tokens')
+            ->where('email', $email)
+            ->first();
+
+        if (! $row || ! $row->created_at || \Illuminate\Support\Carbon::parse($row->created_at)->lt(now()->subMinutes(60))) {
+            return response()->json([
+                'error' => 'This password reset link is invalid or has expired. Please request a new one.',
+            ], 422);
+        }
+
+        if (! Hash::check($data['token'], (string) $row->token)) {
+            return response()->json([
+                'error' => 'This password reset link is invalid. Please request a fresh one.',
+            ], 422);
+        }
+
+        $user = User::where('email', $email)->first();
+        if (! $user) {
+            return response()->json([
+                'error' => 'Account not found.',
+            ], 404);
+        }
+
+        $user->password = Hash::make($data['password']);
+        $user->save();
+
+        // Revoke old tokens & remove used reset token
+        $user->tokens()->delete();
+        \Illuminate\Support\Facades\DB::table('password_reset_tokens')->where('email', $email)->delete();
+
+        ActivityLog::record('Auth', "Password reset completed for {$user->email}");
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Your password has been updated! You can now sign in with your new password.',
         ]);
     }
 

@@ -28,6 +28,12 @@ return [
     ],
     'gemini' => [
         'api_key' => env('GEMINI_API_KEY'),
+        'model' => env('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
+    ],
+    'research' => [
+        'fx_api_url' => env('FX_API_URL', 'https://api.frankfurter.app/latest'),
+        'default_monthly_limit_inr' => (float) env('AI_MONTHLY_LIMIT_INR', 2000),
+        'default_min_price_inr' => (int) env('AI_MIN_PRICE_INR', 49),
     ],
     'uploads' => [
         'max_pdf_kb' => 51200, // 50 MB

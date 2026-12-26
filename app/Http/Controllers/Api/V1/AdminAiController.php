@@ -63,8 +63,9 @@ class AdminAiController extends Controller
                     . "shortDescription, longDescription, whatsIncluded (array of strings), pages (int), format, language, tags (array), "
                     . "metaTitle, metaDescription, imageAlt, suggestedPrice (int INR), priceRationale.";
 
+                $model = (string) config('haru.gemini.model', 'gemini-3.5-flash-lite');
                 $resp = Http::timeout(25)->post(
-                    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={$apiKey}",
+                    "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}",
                     [
                         'contents' => [['parts' => [['text' => $prompt]]]],
                         'generationConfig' => ['responseMimeType' => 'application/json'],
@@ -77,7 +78,7 @@ class AdminAiController extends Controller
                     if (is_array($parsed)) {
                         return response()->json([
                             'source' => 'gemini',
-                            'model' => 'gemini-2.5-flash',
+                            'model' => $model,
                             'notice' => 'AI suggestions generated from your uploaded PDF via Gemini. Review and click Accept per field.',
                             'extracted' => [
                                 'pageCount' => $pageCount,

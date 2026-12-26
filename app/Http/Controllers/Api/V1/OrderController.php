@@ -54,32 +54,166 @@ class OrderController extends Controller
         ]);
     }
 
+    public function welcomeCoupon(): JsonResponse
+    {
+        $coupon = Coupon::where('is_welcome', true)
+            ->where('active', true)
+            ->latest()
+            ->first();
+
+        if (! $coupon) {
+            return response()->json(['coupon' => null]);
+        }
+
+        return response()->json([
+            'coupon' => [
+                'code' => $coupon->code,
+                'discountPercent' => (int) $coupon->discount_percent,
+                'minOrder' => (int) $coupon->min_order,
+                'description' => $coupon->description ?: "Save {$coupon->discount_percent}% on your very first order at Haru eStore.",
+                'endsAt' => $coupon->ends_at?->toIso8601String(),
+            ],
+        ]);
+    }
+
+    public function claimWelcomeCoupon(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => ['nullable', 'email', 'max:191'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'countryCode' => ['nullable', 'string', 'max:10'],
+        ]);
+
+        $email = isset($data['email']) ? strtolower(trim($data['email'])) : '';
+        $rawPhone = isset($data['phone']) ? preg_replace('/[^0-9]/', '', $data['phone']) : '';
+        $countryCode = trim((string) ($data['countryCode'] ?? '+91'));
+
+        if ($email === '' && strlen($rawPhone) < 6) {
+            return response()->json([
+                'error' => 'Please enter a valid email address or phone number to claim your welcome gift.',
+            ], 422);
+        }
+
+        $coupon = Coupon::where('is_welcome', true)->where('active', true)->latest()->first();
+        if (! $coupon) {
+            return response()->json(['error' => 'No active welcome coupon right now.'], 404);
+        }
+
+        $fullPhone = $rawPhone !== '' ? ($countryCode . $rawPhone) : null;
+
+        // Strictly once per email or phone
+        $already = DB::table('welcome_coupon_claims')
+            ->where(function ($q) use ($email, $fullPhone) {
+                if ($email !== '') {
+                    $q->orWhere('email', $email);
+                }
+                if ($fullPhone !== null) {
+                    $q->orWhere('phone', $fullPhone);
+                }
+            })
+            ->exists();
+
+        if ($already) {
+            return response()->json([
+                'error' => 'Looks like this welcome gift was already claimed with that email or phone number. Each visitor can claim it once!',
+                'alreadyClaimed' => true,
+            ], 422);
+        }
+
+        $sentEmail = false;
+        if ($email !== '') {
+            $sentEmail = true;
+            $couponId = $coupon->id;
+            dispatch(static function () use ($email, $couponId) {
+                $fresh = Coupon::find($couponId);
+                if ($fresh) {
+                    app(HaruMailer::class)->sendWelcomeCoupon($email, $fresh);
+                }
+            })->afterResponse();
+        }
+
+        DB::table('welcome_coupon_claims')->insert([
+            'coupon_code' => $coupon->code,
+            'email' => $email !== '' ? $email : null,
+            'phone' => $fullPhone,
+            'country_code' => $rawPhone !== '' ? $countryCode : null,
+            'ip_address' => $request->ip(),
+            'sent_email' => $sentEmail,
+            'claimed_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        ActivityLog::record('Coupons', "Welcome coupon {$coupon->code} claimed by " . ($email ?: $fullPhone));
+
+        return response()->json([
+            'coupon' => [
+                'code' => $coupon->code,
+                'discountPercent' => (int) $coupon->discount_percent,
+                'minOrder' => (int) $coupon->min_order,
+            ],
+            'sentEmail' => $sentEmail,
+            'message' => $sentEmail
+                ? "Yay! We've sent {$coupon->code} to {$email} — check your inbox (and spam just in case)."
+                : "Yay! Your welcome coupon {$coupon->code} is unlocked. Use it once at checkout!",
+        ], 201);
+    }
+
     public function validateCoupon(Request $request): JsonResponse
     {
         $data = $request->validate([
             'code' => ['required', 'string', 'max:50'],
-            'subtotal' => ['required', 'integer', 'min:0'],
+            'subtotal' => ['nullable', 'integer', 'min:0'],
+            'productIds' => ['nullable', 'array'],
+            'productIds.*' => ['string', 'max:100'],
         ]);
 
-        $coupon = Coupon::where('code', strtoupper(trim($data['code'])))
-            ->where('active', true)
-            ->first();
-
-        if (! $coupon) {
-            return response()->json(['error' => 'Coupon code not found.'], 404);
-        }
-
-        if ($data['subtotal'] < $coupon->min_order) {
+        $normalized = Coupon::normalizeCode($data['code']);
+        if ($normalized === '') {
             return response()->json([
-                'error' => "Minimum order for {$coupon->code} is ₹{$coupon->min_order}.",
+                'error' => 'Please enter a coupon code.',
+                'reasonCode' => 'empty',
             ], 422);
         }
 
-        $discount = (int) round(($data['subtotal'] * $coupon->discount_percent) / 100);
+        $coupon = Coupon::withTrashed()->where('code', $normalized)->first();
+        if (! $coupon) {
+            return response()->json([
+                'error' => "Coupon code \"{$normalized}\" was not found. Please check the spelling and try again.",
+                'reasonCode' => 'not_found',
+            ], 404);
+        }
+
+        $productSubtotals = [];
+        $subtotal = (int) ($data['subtotal'] ?? 0);
+        if (! empty($data['productIds'])) {
+            $ids = array_values(array_unique(array_filter($data['productIds'])));
+            $products = Product::whereIn('external_id', $ids)
+                ->where('active', true)
+                ->where('publish_status', 'published')
+                ->get();
+            $subtotal = 0;
+            foreach ($products as $p) {
+                $effectivePrice = $p->sale_price !== null ? (int) $p->sale_price : (int) $p->price;
+                $productSubtotals[$p->external_id] = $effectivePrice;
+                $subtotal += $effectivePrice;
+            }
+        }
+
+        $userId = ($request->user('sanctum') ?? $request->user())?->id;
+        $eval = $coupon->evaluateForCart($subtotal, $productSubtotals, $userId);
+        if (! $eval['ok']) {
+            return response()->json([
+                'error' => $eval['error'],
+                'reasonCode' => $eval['reasonCode'],
+            ], $eval['status']);
+        }
 
         return response()->json([
             'coupon' => $coupon->toApiArray(),
-            'discount' => $discount,
+            'discount' => $eval['discount'],
+            'subtotal' => $subtotal,
+            'eligibleSubtotal' => $eval['eligibleSubtotal'],
         ]);
     }
 
@@ -111,22 +245,34 @@ class OrderController extends Controller
         }
 
         $subtotal = 0;
+        $productSubtotals = [];
         foreach ($ids as $pid) {
             $p = $products[$pid];
             $effectivePrice = $p->sale_price !== null ? (int) $p->sale_price : (int) $p->price;
+            $productSubtotals[$pid] = $effectivePrice;
             $subtotal += $effectivePrice;
         }
 
         $discount = 0;
         $appliedCode = null;
         if (! empty($data['couponCode'])) {
-            $coupon = Coupon::where('code', strtoupper(trim($data['couponCode'])))
-                ->where('active', true)
-                ->first();
-            if ($coupon && $subtotal >= $coupon->min_order) {
-                $discount = (int) round(($subtotal * $coupon->discount_percent) / 100);
-                $appliedCode = $coupon->code;
+            $normalized = Coupon::normalizeCode($data['couponCode']);
+            $coupon = Coupon::withTrashed()->where('code', $normalized)->first();
+            if (! $coupon) {
+                return response()->json([
+                    'error' => "Coupon code \"{$normalized}\" was not found.",
+                    'reasonCode' => 'not_found',
+                ], 422);
             }
+            $eval = $coupon->evaluateForCart($subtotal, $productSubtotals, $user->id);
+            if (! $eval['ok']) {
+                return response()->json([
+                    'error' => $eval['error'],
+                    'reasonCode' => $eval['reasonCode'],
+                ], $eval['status']);
+            }
+            $discount = $eval['discount'];
+            $appliedCode = $coupon->code;
         }
 
         $taxable = max(0, $subtotal - $discount);
@@ -412,6 +558,13 @@ class OrderController extends Controller
             $crm->segment = $crm->orders_count > 1 ? 'Repeat Buyer' : $crm->segment;
             $crm->last_active = now('Asia/Kolkata')->format('d M Y');
             $crm->save();
+
+            if ($order->coupon_code) {
+                $couponRow = Coupon::where('code', Coupon::normalizeCode($order->coupon_code))->lockForUpdate()->first();
+                if ($couponRow) {
+                    $couponRow->increment('used_count');
+                }
+            }
 
             ActivityLog::record('Orders', "Order {$order->order_number} paid (₹{$order->total})");
         });

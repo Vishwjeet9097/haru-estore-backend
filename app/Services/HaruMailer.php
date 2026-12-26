@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Coupon;
 use App\Models\EmailLog;
 use App\Models\Order;
 use App\Models\User;
@@ -49,7 +50,7 @@ class HaruMailer
                     'order' => $order,
                     'paymentId' => $paymentId,
                     'forAdmin' => true,
-                    'ctaUrl' => "{$frontendUrl}/admin",
+                    'ctaUrl' => "{$frontendUrl}/dashboard",
                 ],
                 preview: "Paid by {$order->customer_name} ({$order->customer_email}) · ₹{$order->total} · {$paymentId}"
             );
@@ -94,7 +95,7 @@ class HaruMailer
                     'order' => $order,
                     'reason' => $cleanReason,
                     'forAdmin' => true,
-                    'ctaUrl' => "{$frontendUrl}/admin",
+                    'ctaUrl' => "{$frontendUrl}/dashboard",
                 ],
                 preview: "Customer {$order->customer_email} · ₹{$order->total} · {$cleanReason}"
             );
@@ -125,6 +126,44 @@ class HaruMailer
                 'verifyUrl' => $verifyUrl,
             ],
             preview: "Verification link sent to {$user->email} (expires in 24h)."
+        );
+    }
+
+    public function sendPasswordReset(User $user, string $resetUrl): void
+    {
+        $subject = 'Reset your password — Haru eStore';
+        $this->sendAndLog(
+            to: $user->email,
+            subject: $subject,
+            category: 'Password Reset',
+            view: 'emails.reset-password',
+            data: [
+                'emailTitle' => $subject,
+                'badgeText' => 'Haru eStore · Password Reset',
+                'user' => $user,
+                'resetUrl' => $resetUrl,
+            ],
+            preview: "Password reset link sent to {$user->email} (expires in 60 minutes)."
+        );
+    }
+
+    public function sendWelcomeCoupon(string $email, Coupon $coupon): void
+    {
+        $frontendUrl = rtrim((string) config('haru.frontend_url', 'http://localhost:3000'), '/');
+        $subject = "Your {$coupon->discount_percent}% off welcome gift — {$coupon->code} | Haru eStore";
+
+        $this->sendAndLog(
+            to: $email,
+            subject: $subject,
+            category: 'Welcome Coupon',
+            view: 'emails.welcome-coupon',
+            data: [
+                'emailTitle' => $subject,
+                'badgeText' => 'Haru eStore · Welcome Gift',
+                'coupon' => $coupon,
+                'ctaUrl' => "{$frontendUrl}/shop",
+            ],
+            preview: "Sent one-time welcome coupon {$coupon->code} ({$coupon->discount_percent}% off) to {$email}."
         );
     }
 
