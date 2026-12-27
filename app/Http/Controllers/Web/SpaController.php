@@ -11,6 +11,8 @@ use App\Models\SiteSetting;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class SpaController extends Controller
 {
@@ -22,6 +24,38 @@ class SpaController extends Controller
             ->view('backend-redirect', ['targetUrl' => $targetUrl], 200)
             ->header('X-Robots-Tag', 'noindex, nofollow')
             ->header('Cache-Control', 'no-store, no-cache, must-revalidate');
+    }
+
+    public function publicStorage(string $path): BinaryFileResponse
+    {
+        $normalized = ltrim(str_replace('\\', '/', $path), '/');
+        if ($normalized === '' || str_contains($normalized, "\0")) {
+            abort(404);
+        }
+
+        $segments = array_values(array_filter(explode('/', $normalized), static fn (string $s) => $s !== ''));
+        foreach ($segments as $segment) {
+            if ($segment === '.' || $segment === '..' || str_starts_with($segment, '.')) {
+                abort(404);
+            }
+        }
+
+        $cleanPath = implode('/', $segments);
+        $disk = Storage::disk('public');
+        if (! $disk->exists($cleanPath)) {
+            abort(404);
+        }
+
+        $fullPath = $disk->path($cleanPath);
+        if (! is_file($fullPath)) {
+            abort(404);
+        }
+
+        return response()->file($fullPath, [
+            'Cache-Control' => 'public, max-age=31536000',
+            'Cross-Origin-Resource-Policy' => 'cross-origin',
+            'Access-Control-Allow-Origin' => '*',
+        ]);
     }
 
     public function index(Request $request): Response|\Illuminate\Http\RedirectResponse

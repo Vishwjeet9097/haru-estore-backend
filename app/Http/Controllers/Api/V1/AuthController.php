@@ -609,11 +609,16 @@ class AuthController extends Controller
 
         $allowed = array_filter(array_unique([
             $defaultOrigin,
+            $this->normalizeOrigin((string) config('haru.storefront_url', '')),
             $this->normalizeOrigin((string) config('app.url', '')),
             'http://localhost:3000',
             'http://127.0.0.1:3000',
             'http://localhost:5173',
             'http://127.0.0.1:5173',
+            ...array_map(
+                fn (string $o) => $this->normalizeOrigin((string) $o),
+                (array) config('cors.allowed_origins', [])
+            ),
             ...array_map(
                 fn (string $o) => $this->normalizeOrigin($o),
                 explode(',', (string) config('haru.cors_allowed_origins', ''))
