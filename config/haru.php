@@ -40,4 +40,14 @@ return [
         'max_pdf_kb' => 51200, // 50 MB
         'max_image_kb' => 15360, // 15 MB
     ],
+    'support_mail' => [
+        'imap_host' => env('SUPPORT_IMAP_HOST', 'imap.hostinger.com'),
+        'imap_port' => (int) env('SUPPORT_IMAP_PORT', 993),
+        'imap_encryption' => env('SUPPORT_IMAP_ENCRYPTION', 'ssl'),
+        'smtp_host' => env('SUPPORT_SMTP_HOST', 'smtp.hostinger.com'),
+        'smtp_port' => (int) env('SUPPORT_SMTP_PORT', 465),
+        'smtp_encryption' => env('SUPPORT_SMTP_ENCRYPTION', 'ssl'),
+        'username' => env('SUPPORT_MAIL_USERNAME', 'support@vishuestore.com'),
+        'password' => env('SUPPORT_MAIL_PASSWORD', ''),
+    ],
 ];

@@ -223,14 +223,62 @@ class CatalogController extends Controller
             'date_label' => now('Asia/Kolkata')->format('d M Y'),
         ]);
 
+        $supportInbox = 'support@vishuestore.com';
+        $adminNotifyEmail = trim((string) config('haru.admin_email', 'info.vishwjeetkumar@gmail.com')) ?: 'info.vishwjeetkumar@gmail.com';
+        $recipients = array_values(array_unique(array_filter([
+            strtolower($supportInbox),
+            strtolower($adminNotifyEmail),
+        ])));
+
+        foreach ($recipients as $recipient) {
+            EmailLog::create([
+                'external_id' => 'eml-' . time() . '-' . substr(bin2hex(random_bytes(2)), 0, 4),
+                'to' => $recipient,
+                'subject' => "[Contact] {$ticket->subject} (from {$ticket->email})",
+                'category' => 'Support Inbound',
+                'body_preview' => mb_substr("{$ticket->name} <{$ticket->email}>: {$ticket->message}", 0, 180),
+                'sent_at_label' => now('Asia/Kolkata')->format('d M, H:i'),
+            ]);
+        }
+
         EmailLog::create([
-            'external_id' => 'eml-' . time() . '-' . substr(bin2hex(random_bytes(2)), 0, 4),
+            'external_id' => 'eml-' . time() . '-ack-' . substr(bin2hex(random_bytes(2)), 0, 4),
             'to' => $ticket->email,
             'subject' => "Support ticket received: {$ticket->subject}",
             'category' => 'Support',
             'body_preview' => mb_substr($ticket->message, 0, 140),
             'sent_at_label' => now('Asia/Kolkata')->format('d M, H:i'),
         ]);
+
+        // Send actual email notification to BOTH support@vishuestore.com and info.vishwjeetkumar@gmail.com
+        $ticketId = $ticket->id;
+        dispatch(static function () use ($ticketId, $recipients) {
+            $fresh = SupportTicket::find($ticketId);
+            if (! $fresh) {
+                return;
+            }
+            $orderLine = $fresh->order_ref ? "\nOrder Ref: {$fresh->order_ref}" : '';
+            $body = "New Contact Us message on Vishu eStore\n"
+                . "----------------------------------------\n"
+                . "Name: {$fresh->name}\n"
+                . "Email: {$fresh->email}{$orderLine}\n"
+                . "Subject: {$fresh->subject}\n"
+                . "Date: {$fresh->date_label}\n\n"
+                . "Message:\n{$fresh->message}\n";
+
+            try {
+                \Illuminate\Support\Facades\Mail::raw($body, static function ($mail) use ($fresh, $recipients) {
+                    $mail->to($recipients)
+                        ->replyTo($fresh->email, $fresh->name)
+                        ->subject("[Vishu eStore Contact] {$fresh->subject}");
+                });
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Contact form notification email failed', [
+                    'ticket_id' => $fresh->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        })->afterResponse();
 
         ActivityLog::record('Support', "New ticket from {$ticket->email}: {$ticket->subject}");
 

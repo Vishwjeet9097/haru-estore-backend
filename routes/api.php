@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\AccountController;
 use App\Http\Controllers\Api\V1\AdminAiController;
 use App\Http\Controllers\Api\V1\AdminController;
+use App\Http\Controllers\Api\V1\AdminInboxController;
 use App\Http\Controllers\Api\V1\AdminJournalAiController;
 use App\Http\Controllers\Api\V1\AdminJournalController;
 use App\Http\Controllers\Api\V1\AdminProductController;
@@ -126,6 +127,11 @@ Route::prefix('v1')->middleware('e2ee')->group(function () {
         Route::post('/orders/sync-razorpay', [AdminController::class, 'syncRazorpayOrders']);
         Route::post('/orders/{id}/refund', [AdminController::class, 'refundOrder']);
         Route::post('/orders/{id}/reset-downloads', [AdminController::class, 'resetOrderDownloads']);
+
+        // Support Mail Inbox (Hostinger IMAP/SMTP — zero ext-imap dependency)
+        Route::get('/inbox', [AdminInboxController::class, 'index']);
+        Route::get('/inbox/{uid}', [AdminInboxController::class, 'show'])->whereNumber('uid');
+        Route::post('/inbox/send', [AdminInboxController::class, 'send'])->middleware('throttle:20,1');
 
         Route::patch('/settings', [AdminController::class, 'updateSettings']);
         Route::get('/ui-config', [AdminUiController::class, 'showUiConfig']);
