@@ -14,9 +14,9 @@
     </h1>
     <p style="margin:10px auto 0;max-width:460px;font-size:14px;line-height:1.6;color:#6F625A;">
       @if(!empty($forAdmin))
-        Customer <strong>{{ $order->customer_name }}</strong> ({{ $order->customer_email }}) just completed a payment on Haru eStore.
+        Customer <strong>{{ $order->customer_name }}</strong> ({{ $order->customer_email }}) just completed a payment on Vishu eStore.
       @else
-        Thank you for supporting Haru eStore. Your payment has been verified and your private PDF download links are unlocked in your account.
+        Thank you for supporting Vishu eStore. Your payment has been verified and your private PDF download links are unlocked in your account.
       @endif
     </p>
   </div>

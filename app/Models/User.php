@@ -60,6 +60,7 @@ class User extends Authenticatable
             'city' => $this->city ?? '',
             'state' => $this->state ?? 'Karnataka',
             'ageConfirmed18Plus' => (bool) $this->age_confirmed_18_plus,
+            'emailVerified' => $this->email_verified_at !== null,
             'joinedAt' => $this->joined_at ? $this->joined_at->format('Y-m-d') : $this->created_at?->format('Y-m-d'),
             'authProvider' => $this->auth_provider ?? 'email',
         ];

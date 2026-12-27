@@ -17,6 +17,10 @@ class SpaController extends Controller
     public function index(Request $request): Response|\Illuminate\Http\RedirectResponse
     {
         $path = '/' . ltrim($request->path(), '/');
+        if ($path === '//') {
+            $path = '/';
+        }
+
         if ($path !== '/') {
             $redirect = RedirectRule::where('from_path', $path)->first();
             if ($redirect) {
@@ -25,47 +29,109 @@ class SpaController extends Controller
         }
 
         $settings = SiteSetting::getSettings();
-        $brand = $settings['brandName'] ?? 'Haru';
+        $brand = (string) ($settings['brandName'] ?? 'Vishu');
+        $siteName = "{$brand} eStore";
         $baseUrl = rtrim(config('app.url', url('/')), '/');
+        $defaultOg = $baseUrl . '/icon-512.png';
 
-        $meta = [
-            'title' => "{$brand} — " . ($settings['tagline'] ?? 'Little things for lovely days.'),
-            'description' => $settings['heroSubtitle'] ?? 'Digital stationery store.',
-            'canonical' => $baseUrl . ($path === '/' ? '/' : $path),
-            'ogImage' => $baseUrl . '/assets/brand/haru-logo-horizontal.png',
-            'robots' => ($settings['demoMode'] ?? true) ? 'noindex, nofollow' : 'index, follow',
-            'jsonLd' => null,
+        $isNoIndex = $request->filled('q');
+        $privatePrefixes = [
+            '/admin', '/dashboard', '/login', '/register',
+            '/cart', '/checkout', '/account', '/downloads',
+            '/order-success', '/order-failed',
         ];
-
-        $privatePaths = ['/checkout', '/account', '/admin', '/order-success', '/order-failed'];
-        foreach ($privatePaths as $priv) {
+        foreach ($privatePrefixes as $priv) {
             if (str_starts_with($path, $priv)) {
-                $meta['robots'] = 'noindex, nofollow';
+                $isNoIndex = true;
                 break;
             }
         }
 
-        if (preg_match('#^/product/([^/]+)$#', $path, $m)) {
-            $product = Product::where('slug', $m[1])->where('publish_status', 'published')->first();
+        $meta = [
+            'title' => "{$siteName} — " . ($settings['tagline'] ?? 'Little things for lovely days.'),
+            'description' => (string) ($settings['heroSubtitle'] ?? 'Original 2027 calendars, planners, e-books & kids’ learning printables.'),
+            'canonical' => $baseUrl . ($path === '/' ? '/' : $path),
+            'ogImage' => $defaultOg,
+            'ogType' => 'website',
+            'robots' => $isNoIndex ? 'noindex, nofollow' : 'index, follow',
+            'schemas' => [],
+        ];
+
+        if ($path === '/') {
+            $meta['schemas'][] = [
+                '@context' => 'https://schema.org',
+                '@type' => 'Organization',
+                'name' => $siteName,
+                'url' => $baseUrl . '/',
+                'logo' => $baseUrl . '/icon-512.png',
+                'email' => (string) ($settings['supportEmail'] ?? 'hello@harupaper.in'),
+            ];
+            $meta['schemas'][] = [
+                '@context' => 'https://schema.org',
+                '@type' => 'WebSite',
+                'name' => $siteName,
+                'url' => $baseUrl . '/',
+                'potentialAction' => [
+                    '@type' => 'SearchAction',
+                    'target' => $baseUrl . '/shop?q={search_term_string}',
+                    'query-input' => 'required name=search_term_string',
+                ],
+            ];
+        } elseif (preg_match('#^/product/([^/]+)$#', $path, $m)) {
+            $product = Product::with(['reviews' => fn ($q) => $q->where('approved', true)])
+                ->where('slug', $m[1])
+                ->where('publish_status', 'published')
+                ->first();
+
             if ($product) {
-                $meta['title'] = $product->meta_title ?: "{$product->title} | {$brand}";
-                $meta['description'] = $product->meta_description ?: $product->subtitle;
+                $meta['title'] = $product->meta_title ?: "{$product->title} | {$siteName}";
+                $meta['description'] = $product->meta_description ?: ($product->subtitle ?: $product->description);
+                $meta['ogType'] = 'product';
                 if ($product->image_url) {
                     $meta['ogImage'] = str_starts_with($product->image_url, 'http')
                         ? $product->image_url
-                        : $baseUrl . $product->image_url;
+                        : $baseUrl . '/' . ltrim($product->image_url, '/');
                 }
-                $meta['jsonLd'] = [
+
+                $price = $product->sale_price !== null ? (int) $product->sale_price : (int) $product->price;
+                $productSchema = [
                     '@context' => 'https://schema.org',
                     '@type' => 'Product',
                     'name' => $product->title,
-                    'description' => $meta['description'],
-                    'image' => $meta['ogImage'],
+                    'description' => mb_substr(strip_tags((string) $meta['description']), 0, 300),
+                    'image' => [$meta['ogImage']],
+                    'sku' => $product->external_id,
+                    'brand' => ['@type' => 'Brand', 'name' => $siteName],
+                    'category' => $product->category,
+                    'url' => $meta['canonical'],
                     'offers' => [
                         '@type' => 'Offer',
+                        'url' => $meta['canonical'],
                         'priceCurrency' => 'INR',
-                        'price' => (string) $product->price,
+                        'price' => (string) $price,
                         'availability' => 'https://schema.org/InStock',
+                    ],
+                ];
+
+                // Ratings strictly from real approved reviews only
+                $approvedCount = $product->reviews->count();
+                if ($approvedCount > 0) {
+                    $avg = round((float) $product->reviews->avg('rating'), 2);
+                    $productSchema['aggregateRating'] = [
+                        '@type' => 'AggregateRating',
+                        'ratingValue' => (string) $avg,
+                        'reviewCount' => (string) $approvedCount,
+                    ];
+                }
+
+                $meta['schemas'][] = $productSchema;
+                $meta['schemas'][] = [
+                    '@context' => 'https://schema.org',
+                    '@type' => 'BreadcrumbList',
+                    'itemListElement' => [
+                        ['@type' => 'ListItem', 'position' => 1, 'name' => 'Home', 'item' => $baseUrl . '/'],
+                        ['@type' => 'ListItem', 'position' => 2, 'name' => 'Shop', 'item' => $baseUrl . '/shop'],
+                        ['@type' => 'ListItem', 'position' => 3, 'name' => $product->title, 'item' => $meta['canonical']],
                     ],
                 ];
             }
@@ -74,12 +140,23 @@ class SpaController extends Controller
             if ($post) {
                 $meta['title'] = $post->meta_title ?: "{$post->title} | {$brand} Journal";
                 $meta['description'] = $post->meta_description ?: $post->excerpt;
-                $meta['jsonLd'] = [
+                $meta['ogType'] = 'article';
+                $meta['schemas'][] = [
                     '@context' => 'https://schema.org',
                     '@type' => 'Article',
                     'headline' => $post->title,
-                    'description' => $meta['description'],
-                    'author' => ['@type' => 'Organization', 'name' => $post->author],
+                    'description' => mb_substr(strip_tags((string) $meta['description']), 0, 300),
+                    'author' => ['@type' => 'Organization', 'name' => $post->author ?: $siteName],
+                    'publisher' => ['@type' => 'Organization', 'name' => $siteName, 'logo' => ['@type' => 'ImageObject', 'url' => $baseUrl . '/icon-512.png']],
+                ];
+                $meta['schemas'][] = [
+                    '@context' => 'https://schema.org',
+                    '@type' => 'BreadcrumbList',
+                    'itemListElement' => [
+                        ['@type' => 'ListItem', 'position' => 1, 'name' => 'Home', 'item' => $baseUrl . '/'],
+                        ['@type' => 'ListItem', 'position' => 2, 'name' => 'Journal', 'item' => $baseUrl . '/journal'],
+                        ['@type' => 'ListItem', 'position' => 3, 'name' => $post->title, 'item' => $meta['canonical']],
+                    ],
                 ];
             }
         } else {
@@ -88,11 +165,23 @@ class SpaController extends Controller
                 $meta['title'] = $seo->meta_title;
                 $meta['description'] = $seo->meta_description;
                 if ($seo->og_image) {
-                    $meta['ogImage'] = str_starts_with($seo->og_image, 'http') ? $seo->og_image : $baseUrl . $seo->og_image;
+                    $meta['ogImage'] = str_starts_with($seo->og_image, 'http') ? $seo->og_image : $baseUrl . '/' . ltrim($seo->og_image, '/');
                 }
                 if ($seo->noindex) {
                     $meta['robots'] = 'noindex, nofollow';
+                    $isNoIndex = true;
                 }
+            }
+            if (! $isNoIndex) {
+                $label = ucwords(str_replace(['-', '/'], [' ', ' '], trim($path, '/')));
+                $meta['schemas'][] = [
+                    '@context' => 'https://schema.org',
+                    '@type' => 'BreadcrumbList',
+                    'itemListElement' => [
+                        ['@type' => 'ListItem', 'position' => 1, 'name' => 'Home', 'item' => $baseUrl . '/'],
+                        ['@type' => 'ListItem', 'position' => 2, 'name' => $label, 'item' => $meta['canonical']],
+                    ],
+                ];
             }
         }
 
@@ -102,51 +191,79 @@ class SpaController extends Controller
         }
         $html = File::exists($distHtml)
             ? File::get($distHtml)
-            : '<!doctype html><html><head><title>Haru eStore</title></head><body><div id="root">Build frontend with npm run build.</div></body></html>';
+            : '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Haru eStore</title></head><body><div id="root">Build frontend with npm run build.</div></body></html>';
 
-        $escapedTitle = e($meta['title']);
-        $escapedDesc = e($meta['description']);
-        $escapedCanonical = e($meta['canonical']);
-        $escapedOgImage = e($meta['ogImage']);
-        $escapedRobots = e($meta['robots']);
+        $t = e($meta['title']);
+        $d = e(mb_substr(strip_tags($meta['description']), 0, 160));
+        $c = e($meta['canonical']);
+        $img = e($meta['ogImage']);
+        $r = e($meta['robots']);
+        $ot = e($meta['ogType']);
+        $sn = e($siteName);
 
-        $headTags = "\n    <title>{$escapedTitle}</title>\n"
-            . "    <meta name=\"description\" content=\"{$escapedDesc}\" />\n"
-            . "    <meta name=\"robots\" content=\"{$escapedRobots}\" />\n"
-            . "    <link rel=\"canonical\" href=\"{$escapedCanonical}\" />\n"
-            . "    <meta property=\"og:title\" content=\"{$escapedTitle}\" />\n"
-            . "    <meta property=\"og:description\" content=\"{$escapedDesc}\" />\n"
-            . "    <meta property=\"og:image\" content=\"{$escapedOgImage}\" />\n"
-            . "    <meta property=\"og:url\" content=\"{$escapedCanonical}\" />\n";
+        $headTags = "\n    <title>{$t}</title>\n"
+            . "    <meta name=\"description\" content=\"{$d}\" />\n"
+            . "    <meta name=\"robots\" content=\"{$r}\" />\n"
+            . "    <meta name=\"theme-color\" content=\"#A9543F\" />\n"
+            . "    <link rel=\"canonical\" href=\"{$c}\" />\n"
+            . "    <link rel=\"alternate\" hreflang=\"en\" href=\"{$c}\" />\n"
+            . "    <link rel=\"alternate\" hreflang=\"x-default\" href=\"{$c}\" />\n"
+            . "    <meta property=\"og:site_name\" content=\"{$sn}\" />\n"
+            . "    <meta property=\"og:type\" content=\"{$ot}\" />\n"
+            . "    <meta property=\"og:title\" content=\"{$t}\" />\n"
+            . "    <meta property=\"og:description\" content=\"{$d}\" />\n"
+            . "    <meta property=\"og:image\" content=\"{$img}\" />\n"
+            . "    <meta property=\"og:url\" content=\"{$c}\" />\n"
+            . "    <meta name=\"twitter:card\" content=\"summary_large_image\" />\n"
+            . "    <meta name=\"twitter:title\" content=\"{$t}\" />\n"
+            . "    <meta name=\"twitter:description\" content=\"{$d}\" />\n"
+            . "    <meta name=\"twitter:image\" content=\"{$img}\" />\n";
 
-        if ($meta['jsonLd']) {
-            $json = json_encode($meta['jsonLd'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        foreach ($meta['schemas'] as $schema) {
+            $json = json_encode($schema, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
             $headTags .= "    <script type=\"application/ld+json\">{$json}</script>\n";
         }
 
         $html = preg_replace('/<title>.*?<\/title>/is', '', $html) ?? $html;
         $html = str_replace('</head>', $headTags . '  </head>', $html);
 
-        return response($html, 200)
+        $response = response($html, 200)
             ->header('Content-Type', 'text/html; charset=UTF-8')
             ->header('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+        if ($isNoIndex) {
+            $response->header('X-Robots-Tag', 'noindex, nofollow');
+        }
+
+        return $response;
     }
 
     public function sitemap(): Response
     {
         $baseUrl = rtrim(config('app.url', url('/')), '/');
-        $urls = ['/', '/shop', '/kids-learning', '/freebies', '/journal', '/faq', '/about', '/contact'];
+        $today = now()->toDateString();
 
-        foreach (Product::where('active', true)->where('publish_status', 'published')->pluck('slug') as $slug) {
-            $urls[] = "/product/{$slug}";
-        }
-        foreach (JournalPost::where('published', true)->pluck('slug') as $slug) {
-            $urls[] = "/journal/{$slug}";
-        }
+        $staticPaths = [
+            '/', '/shop', '/kids-learning', '/freebies', '/journal',
+            '/faq', '/about', '/contact', '/terms', '/privacy',
+            '/digital-delivery', '/refund',
+        ];
+        $noindexSlugs = SeoEntry::where('noindex', true)->pluck('slug')->all();
 
         $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
-        foreach ($urls as $u) {
-            $xml .= "  <url><loc>" . e($baseUrl . $u) . "</loc></url>\n";
+        foreach ($staticPaths as $u) {
+            if (in_array($u, $noindexSlugs, true)) {
+                continue;
+            }
+            $xml .= "  <url><loc>" . e($baseUrl . $u) . "</loc><lastmod>{$today}</lastmod></url>\n";
+        }
+        foreach (Product::where('active', true)->where('publish_status', 'published')->get(['slug', 'updated_at']) as $p) {
+            $mod = $p->updated_at ? $p->updated_at->toDateString() : $today;
+            $xml .= "  <url><loc>" . e($baseUrl . "/product/{$p->slug}") . "</loc><lastmod>{$mod}</lastmod></url>\n";
+        }
+        foreach (JournalPost::where('published', true)->get(['slug', 'updated_at']) as $post) {
+            $mod = $post->updated_at ? $post->updated_at->toDateString() : $today;
+            $xml .= "  <url><loc>" . e($baseUrl . "/journal/{$post->slug}") . "</loc><lastmod>{$mod}</lastmod></url>\n";
         }
         $xml .= "</urlset>\n";
 
@@ -156,10 +273,8 @@ class SpaController extends Controller
     public function robots(): Response
     {
         $baseUrl = rtrim(config('app.url', url('/')), '/');
-        $demo = (bool) config('haru.demo_mode');
-        $lines = $demo
-            ? "User-agent: *\nDisallow: /\n"
-            : "User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /checkout\nDisallow: /account\nSitemap: {$baseUrl}/sitemap.xml\n";
+        // Never block noindex pages in robots.txt so crawlers can read the noindex directive.
+        $lines = "User-agent: *\nAllow: /\nSitemap: {$baseUrl}/sitemap.xml\n";
 
         return response($lines, 200)->header('Content-Type', 'text/plain; charset=UTF-8');
     }

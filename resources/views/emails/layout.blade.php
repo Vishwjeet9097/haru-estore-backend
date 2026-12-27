@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>{{ $emailTitle ?? 'Haru eStore' }}</title>
+    <title>{{ $emailTitle ?? 'Vishu eStore' }}</title>
   </head>
   <body style="margin:0;padding:0;background-color:#FAF5F1;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;color:#3D3028;">
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#FAF5F1;padding:32px 14px;">
@@ -14,7 +14,7 @@
             <tr>
               <td style="background:linear-gradient(125deg,#F3DFD6 0%,#FAF5F1 55%,#E9E6DA 100%);background-color:#F3DFD6;padding:28px 32px 24px;text-align:center;border-bottom:1px dashed #DFCFC2;">
                 <div style="display:inline-block;padding:6px 14px;border-radius:999px;background-color:#FFFDFB;border:1px solid #E6D9CE;color:#A9543F;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;margin-bottom:12px;">
-                  {{ $badgeText ?? 'Haru eStore · 하루' }}
+                  {{ $badgeText ?? 'Vishu eStore · 하루' }}
                 </div>
                 <div style="font-family:Georgia,'Times New Roman',serif;font-size:32px;font-weight:700;color:#3D3028;letter-spacing:-0.01em;line-height:1.15;">
                   Haru <span style="color:#A9543F;">eStore</span>
@@ -41,7 +41,7 @@
             <tr>
               <td style="padding:20px 32px 28px;text-align:center;font-size:12px;line-height:1.6;color:#6F625A;">
                 <div style="font-weight:600;color:#3D3028;margin-bottom:4px;">
-                  With warm paper wishes, Haru eStore (하루)
+                  With warm paper wishes, Vishu eStore (하루)
                 </div>
                 <div>
                   Need help? Reply or write to

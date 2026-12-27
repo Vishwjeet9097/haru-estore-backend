@@ -14,7 +14,7 @@
     </h1>
     <p style="margin:10px auto 0;max-width:460px;font-size:14px;line-height:1.6;color:#6F625A;">
       @if(!empty($forAdmin))
-        Customer <strong>{{ $order->customer_name }}</strong> ({{ $order->customer_email }}) had a failed/cancelled payment attempt on Haru eStore.
+        Customer <strong>{{ $order->customer_name }}</strong> ({{ $order->customer_email }}) had a failed/cancelled payment attempt on Vishu eStore.
       @else
         No worries, {{ $order->customer_name }}! Your order has not been charged (if any amount was deducted, Razorpay typically refunds it automatically within 5–7 business days).
       @endif

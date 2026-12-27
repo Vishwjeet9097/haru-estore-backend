@@ -9,7 +9,7 @@
       Hello, {{ $user->name }}!
     </h1>
     <p style="margin:10px auto 0;max-width:460px;font-size:14px;line-height:1.65;color:#6F625A;">
-      We are so happy you joined <strong>Haru eStore</strong>. Please confirm your email address to keep your purchased PDFs, 2027 calendars, and invoices safe inside your account.
+      We are so happy you joined <strong>Vishu eStore</strong>. Please confirm your email address to keep your purchased PDFs, 2027 calendars, and invoices safe inside your account.
     </p>
   </div>
 

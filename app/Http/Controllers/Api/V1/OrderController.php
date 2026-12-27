@@ -94,6 +94,13 @@ class OrderController extends Controller
             ], 422);
         }
 
+        if ($email !== '' && \App\Services\DisposableEmailGuard::isDisposable($email)) {
+            return response()->json([
+                'error' => \App\Services\DisposableEmailGuard::rejectionMessage(),
+                'reasonCode' => 'disposable_email',
+            ], 422);
+        }
+
         $coupon = Coupon::where('is_welcome', true)->where('active', true)->latest()->first();
         if (! $coupon) {
             return response()->json(['error' => 'No active welcome coupon right now.'], 404);
@@ -220,6 +227,18 @@ class OrderController extends Controller
     public function checkout(Request $request): JsonResponse
     {
         $user = $request->user();
+        if (\App\Services\DisposableEmailGuard::isDisposable((string) $user->email)) {
+            return response()->json([
+                'error' => \App\Services\DisposableEmailGuard::rejectionMessage(),
+                'reasonCode' => 'disposable_email',
+            ], 422);
+        }
+        if ($user->role !== 'admin' && $user->email_verified_at === null) {
+            return response()->json([
+                'error' => 'Please verify your email address before completing your purchase. Check your inbox (and spam folder) or click Resend verification email.',
+                'reasonCode' => 'email_not_verified',
+            ], 403);
+        }
         $data = $request->validate([
             'items' => ['required', 'array', 'min:1'],
             'items.*.productId' => ['required', 'string'],

@@ -9,7 +9,7 @@
       {{ $coupon->discount_percent }}% Off Your First Order!
     </h1>
     <p style="margin:10px auto 0;max-width:460px;font-size:14px;line-height:1.65;color:#6F625A;">
-      Thank you for visiting <strong>Haru eStore</strong>! Here is your personal first-time welcome coupon to bring calm planners, 2027 calendars, and cozy printables to your desk.
+      Thank you for visiting <strong>Vishu eStore</strong>! Here is your personal first-time welcome coupon to bring calm planners, 2027 calendars, and cozy printables to your desk.
     </p>
   </div>
 

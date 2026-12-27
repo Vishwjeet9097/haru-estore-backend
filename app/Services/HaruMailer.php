@@ -19,7 +19,7 @@ class HaruMailer
         $adminEmail = trim((string) config('haru.admin_email', 'info.vishwjeetkumar@gmail.com'));
 
         // 1. Customer order confirmation
-        $customerSubject = "Your Haru eStore downloads are ready — {$order->order_number}";
+        $customerSubject = "Your Vishu eStore downloads are ready — {$order->order_number}";
         $this->sendAndLog(
             to: $order->customer_email,
             subject: $customerSubject,
@@ -27,7 +27,7 @@ class HaruMailer
             view: 'emails.order-confirmation',
             data: [
                 'emailTitle' => $customerSubject,
-                'badgeText' => 'Haru eStore · Order Receipt',
+                'badgeText' => 'Vishu eStore · Order Receipt',
                 'order' => $order,
                 'paymentId' => $paymentId,
                 'forAdmin' => false,
@@ -64,7 +64,7 @@ class HaruMailer
         $cleanReason = trim($reason) !== '' ? trim($reason) : 'Payment was cancelled or could not be verified.';
 
         // 1. Customer failure notice
-        $customerSubject = "Payment incomplete for order {$order->order_number} — Haru eStore";
+        $customerSubject = "Payment incomplete for order {$order->order_number} — Vishu eStore";
         $this->sendAndLog(
             to: $order->customer_email,
             subject: $customerSubject,
@@ -72,7 +72,7 @@ class HaruMailer
             view: 'emails.payment-failed',
             data: [
                 'emailTitle' => $customerSubject,
-                'badgeText' => 'Haru eStore · Payment Update',
+                'badgeText' => 'Vishu eStore · Payment Update',
                 'order' => $order,
                 'reason' => $cleanReason,
                 'forAdmin' => false,
@@ -113,7 +113,7 @@ class HaruMailer
             ]
         );
 
-        $subject = 'Welcome to Haru eStore — Please verify your email';
+        $subject = 'Welcome to Vishu eStore — Please verify your email';
         $this->sendAndLog(
             to: $user->email,
             subject: $subject,
@@ -121,7 +121,7 @@ class HaruMailer
             view: 'emails.verify-email',
             data: [
                 'emailTitle' => $subject,
-                'badgeText' => 'Haru eStore · 하루',
+                'badgeText' => 'Vishu eStore · 하루',
                 'user' => $user,
                 'verifyUrl' => $verifyUrl,
             ],
@@ -131,7 +131,7 @@ class HaruMailer
 
     public function sendPasswordReset(User $user, string $resetUrl): void
     {
-        $subject = 'Reset your password — Haru eStore';
+        $subject = 'Reset your password — Vishu eStore';
         $this->sendAndLog(
             to: $user->email,
             subject: $subject,
@@ -139,7 +139,7 @@ class HaruMailer
             view: 'emails.reset-password',
             data: [
                 'emailTitle' => $subject,
-                'badgeText' => 'Haru eStore · Password Reset',
+                'badgeText' => 'Vishu eStore · Password Reset',
                 'user' => $user,
                 'resetUrl' => $resetUrl,
             ],
@@ -150,7 +150,7 @@ class HaruMailer
     public function sendWelcomeCoupon(string $email, Coupon $coupon): void
     {
         $frontendUrl = rtrim((string) config('haru.frontend_url', 'http://localhost:3000'), '/');
-        $subject = "Your {$coupon->discount_percent}% off welcome gift — {$coupon->code} | Haru eStore";
+        $subject = "Your {$coupon->discount_percent}% off welcome gift — {$coupon->code} | Vishu eStore";
 
         $this->sendAndLog(
             to: $email,
@@ -159,7 +159,7 @@ class HaruMailer
             view: 'emails.welcome-coupon',
             data: [
                 'emailTitle' => $subject,
-                'badgeText' => 'Haru eStore · Welcome Gift',
+                'badgeText' => 'Vishu eStore · Welcome Gift',
                 'coupon' => $coupon,
                 'ctaUrl' => "{$frontendUrl}/shop",
             ],
@@ -178,7 +178,7 @@ class HaruMailer
         $statusNote = 'Sent';
         try {
             $replyToAddress = (string) config('mail.from.address');
-            $replyToName = (string) config('mail.from.name', 'Haru eStore');
+            $replyToName = (string) config('mail.from.name', 'Vishu eStore');
             Mail::send($view, $data, function ($message) use ($to, $subject, $replyToAddress, $replyToName) {
                 $message->to($to)->subject($subject);
                 if ($replyToAddress !== '') {

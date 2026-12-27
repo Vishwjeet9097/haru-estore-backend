@@ -189,6 +189,7 @@ class AdminProductController extends Controller
             'active' => 'active',
         ];
 
+        $oldSlug = $product->slug;
         foreach ($map as $camel => $snake) {
             if (array_key_exists($camel, $input)) {
                 $product->{$snake} = $input[$camel];
@@ -196,6 +197,17 @@ class AdminProductController extends Controller
         }
         $product->has_real_pdf = ! empty($product->pdf_filename);
         $product->save();
+
+        if ($oldSlug && $product->slug && $oldSlug !== $product->slug) {
+            \App\Models\RedirectRule::updateOrCreate(
+                ['from_path' => "/product/{$oldSlug}"],
+                [
+                    'external_id' => 'red-' . time() . '-' . substr(bin2hex(random_bytes(2)), 0, 4),
+                    'to_path' => "/product/{$product->slug}",
+                    'status_code' => 301,
+                ]
+            );
+        }
 
         ActivityLog::record('Admin', "Updated edition: {$product->title}");
 

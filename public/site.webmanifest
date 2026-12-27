@@ -1,0 +1,23 @@
+{
+  "name": "Vishu eStore",
+  "short_name": "Vishu",
+  "description": "Warm, Korean-inspired digital stationery store selling e-books, 2027 calendars, planners, and printables.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF5F1",
+  "theme_color": "#A9543F",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

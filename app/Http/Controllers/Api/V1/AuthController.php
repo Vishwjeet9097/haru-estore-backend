@@ -117,9 +117,17 @@ class AuthController extends Controller
             'ageConfirmed18Plus' => ['accepted'],
         ])->validate();
 
+        $emailClean = strtolower(trim($data['email']));
+        if (\App\Services\DisposableEmailGuard::isDisposable($emailClean)) {
+            return response()->json([
+                'error' => \App\Services\DisposableEmailGuard::rejectionMessage(),
+                'reasonCode' => 'disposable_email',
+            ], 422);
+        }
+
         $user = User::create([
             'name' => trim($data['name']),
-            'email' => strtolower(trim($data['email'])),
+            'email' => $emailClean,
             'password' => Hash::make($data['password']),
             'role' => 'customer',
             'state' => 'Karnataka',

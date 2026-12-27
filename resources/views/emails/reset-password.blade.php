@@ -9,7 +9,7 @@
       No worries, {{ $user->name }}!
     </h1>
     <p style="margin:10px auto 0;max-width:460px;font-size:14px;line-height:1.65;color:#6F625A;">
-      We received a request to reset the password for your <strong>Haru eStore</strong> account. Click the button below to choose a new password.
+      We received a request to reset the password for your <strong>Vishu eStore</strong> account. Click the button below to choose a new password.
     </p>
   </div>
 
