@@ -79,9 +79,12 @@ class AdminInboxController extends Controller
     {
         $data = $request->validate([
             'to' => ['required', 'email', 'max:160'],
+            'cc' => ['nullable', 'email', 'max:160'],
             'subject' => ['required', 'string', 'min:1', 'max:240'],
             'body' => ['required', 'string', 'min:1', 'max:10000'],
             'inReplyTo' => ['nullable', 'string', 'max:255'],
+            'attachments' => ['nullable', 'array', 'max:3'],
+            'attachments.*' => ['file', 'max:10240', 'mimes:pdf,png,jpg,jpeg,webp,zip,txt,csv,doc,docx'],
         ]);
 
         $cfg = $this->mailConfig();
@@ -90,9 +93,14 @@ class AdminInboxController extends Controller
         }
 
         $to = strtolower(trim($data['to']));
+        $cc = ! empty($data['cc']) ? strtolower(trim($data['cc'])) : '';
         $subject = trim($data['subject']);
         $bodyText = trim($data['body']);
         $inReplyTo = trim((string) ($data['inReplyTo'] ?? ''));
+        $uploadedFiles = $request->file('attachments', []);
+        if (! is_array($uploadedFiles)) {
+            $uploadedFiles = $uploadedFiles ? [$uploadedFiles] : [];
+        }
 
         try {
             // Configure a temporary SMTP mailer bound to support@vishuestore.com
@@ -103,39 +111,65 @@ class AdminInboxController extends Controller
                 'encryption' => $cfg['smtp_encryption'] ?: null,
                 'username' => $cfg['username'],
                 'password' => $cfg['password'],
-                'timeout' => 15,
+                'timeout' => 20,
             ]);
 
-            Mail::mailer('support_smtp')->raw($bodyText, function ($mail) use ($cfg, $to, $subject, $inReplyTo) {
-                $mail->from($cfg['username'], 'Vishu eStore Support')
-                    ->replyTo($cfg['username'], 'Vishu eStore Support')
-                    ->to($to)
-                    ->subject($subject);
+            Mail::mailer('support_smtp')->send(
+                'emails.support-reply',
+                [
+                    'subjectLine' => $subject,
+                    'badgeText' => $inReplyTo !== '' ? 'Support Reply' : 'Vishu eStore Support',
+                    'bodyText' => $bodyText,
+                    'attachmentCount' => count($uploadedFiles),
+                ],
+                function ($mail) use ($cfg, $to, $cc, $subject, $inReplyTo, $uploadedFiles) {
+                    $mail->from($cfg['username'], 'Vishu eStore Support')
+                        ->replyTo($cfg['username'], 'Vishu eStore Support')
+                        ->to($to)
+                        ->subject($subject);
 
-                if ($inReplyTo !== '') {
-                    $headers = $mail->getHeaders();
-                    $cleanRef = preg_replace('/[\r\n]+/', '', $inReplyTo) ?: '';
-                    if ($cleanRef !== '') {
-                        $headers->addTextHeader('In-Reply-To', $cleanRef);
-                        $headers->addTextHeader('References', $cleanRef);
+                    if ($cc !== '') {
+                        $mail->cc($cc);
+                    }
+
+                    if ($inReplyTo !== '') {
+                        $headers = $mail->getHeaders();
+                        $cleanRef = preg_replace('/[\r\n]+/', '', $inReplyTo) ?: '';
+                        if ($cleanRef !== '') {
+                            $headers->addTextHeader('In-Reply-To', $cleanRef);
+                            $headers->addTextHeader('References', $cleanRef);
+                        }
+                    }
+
+                    foreach ($uploadedFiles as $file) {
+                        if ($file && $file->isValid()) {
+                            $mail->attach($file->getRealPath(), [
+                                'as' => $file->getClientOriginalName(),
+                                'mime' => $file->getMimeType() ?: 'application/octet-stream',
+                            ]);
+                        }
                     }
                 }
-            });
+            );
+
+            $attachNote = count($uploadedFiles) > 0
+                ? ' [' . count($uploadedFiles) . ' attachment' . (count($uploadedFiles) === 1 ? '' : 's') . ']'
+                : '';
 
             EmailLog::create([
                 'external_id' => 'eml-' . time() . '-' . substr(bin2hex(random_bytes(2)), 0, 4),
                 'to' => $to,
-                'subject' => $subject,
+                'subject' => $subject . $attachNote,
                 'category' => $inReplyTo !== '' ? 'Support Reply' : 'Support Sent',
                 'body_preview' => mb_substr($bodyText, 0, 180),
                 'sent_at_label' => now('Asia/Kolkata')->format('d M, H:i'),
             ]);
 
-            ActivityLog::record('Support', ($inReplyTo !== '' ? 'Replied to' : 'Sent email to') . " {$to}: {$subject}");
+            ActivityLog::record('Support', ($inReplyTo !== '' ? 'Replied to' : 'Sent email to') . " {$to}: {$subject}{$attachNote}");
 
             return response()->json([
                 'ok' => true,
-                'message' => "Email sent from {$cfg['username']} to {$to}.",
+                'message' => "Email sent from {$cfg['username']} to {$to}{$attachNote}.",
             ]);
         } catch (\Throwable $e) {
             Log::warning('Support SMTP send failed', ['to' => $to, 'error' => $e->getMessage()]);
@@ -267,7 +301,7 @@ class AdminInboxController extends Controller
             $fetch = $this->imapCommand(
                 $fp,
                 'A3',
-                "FETCH {$start}:{$total} (UID FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE MESSAGE-ID)])"
+                "FETCH {$start}:{$total} (UID FLAGS BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO SUBJECT DATE MESSAGE-ID)])"
             );
 
             $messages = $this->parseHeaderBlocks($fetch['lines']);
@@ -309,10 +343,25 @@ class AdminInboxController extends Controller
                 $fromEmail = trim($m[2]);
             }
 
+            $replyToRaw = $this->decodeMimeHeader((string) ($headers['reply-to'] ?? ''));
+            $replyToEmail = $fromEmail;
+            $replyToName = $fromName;
+            if ($replyToRaw !== '') {
+                if (preg_match('/^(.*?)<([^>]+)>/', $replyToRaw, $rm)) {
+                    $replyToName = trim($rm[1], " \"'") ?: trim($rm[2]);
+                    $replyToEmail = trim($rm[2]);
+                } elseif (filter_var(trim($replyToRaw), FILTER_VALIDATE_EMAIL)) {
+                    $replyToEmail = trim($replyToRaw);
+                    $replyToName = trim($replyToRaw);
+                }
+            }
+
             $messages[] = [
                 'uid' => (int) $current['uid'],
                 'fromName' => $fromName,
                 'fromEmail' => $fromEmail,
+                'replyToName' => $replyToName,
+                'replyToEmail' => $replyToEmail,
                 'subject' => $this->decodeMimeHeader((string) ($headers['subject'] ?? '(No subject)')),
                 'date' => (string) ($headers['date'] ?? ''),
                 'messageId' => trim((string) ($headers['message-id'] ?? '')),
@@ -389,10 +438,34 @@ class AdminInboxController extends Controller
 
             $bodyText = $this->extractReadableBody($headers, $bodyRaw);
 
+            // Extract Reply-To header first, then fallback to "Email: customer@..." inside Contact Us body
+            $replyToRaw = $this->decodeMimeHeader((string) ($headers['reply-to'] ?? ''));
+            $replyToEmail = $fromEmail;
+            $replyToName = $fromName;
+            if ($replyToRaw !== '') {
+                if (preg_match('/^(.*?)<([^>]+)>/', $replyToRaw, $rm)) {
+                    $replyToName = trim($rm[1], " \"'") ?: trim($rm[2]);
+                    $replyToEmail = trim($rm[2]);
+                } elseif (filter_var(trim($replyToRaw), FILTER_VALIDATE_EMAIL)) {
+                    $replyToEmail = trim($replyToRaw);
+                    $replyToName = trim($replyToRaw);
+                }
+            } elseif (preg_match('/^Email:\s*([^\s\r\n]+@[^\s\r\n]+)/im', $bodyText, $em)) {
+                $candidate = trim($em[1]);
+                if (filter_var($candidate, FILTER_VALIDATE_EMAIL)) {
+                    $replyToEmail = $candidate;
+                    if (preg_match('/^Name:\s*(.+)$/im', $bodyText, $nm)) {
+                        $replyToName = trim($nm[1]);
+                    }
+                }
+            }
+
             return [
                 'uid' => $uid,
                 'fromName' => $fromName,
                 'fromEmail' => $fromEmail,
+                'replyToName' => $replyToName,
+                'replyToEmail' => $replyToEmail,
                 'subject' => $this->decodeMimeHeader((string) ($headers['subject'] ?? '(No subject)')),
                 'date' => (string) ($headers['date'] ?? ''),
                 'messageId' => trim((string) ($headers['message-id'] ?? '')),

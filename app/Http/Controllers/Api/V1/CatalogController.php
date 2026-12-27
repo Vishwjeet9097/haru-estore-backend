@@ -267,11 +267,22 @@ class CatalogController extends Controller
                 . "Message:\n{$fresh->message}\n";
 
             try {
-                \Illuminate\Support\Facades\Mail::raw($body, static function ($mail) use ($fresh, $recipients) {
-                    $mail->to($recipients)
-                        ->replyTo($fresh->email, $fresh->name)
-                        ->subject("[Vishu eStore Contact] {$fresh->subject}");
-                });
+                \Illuminate\Support\Facades\Mail::send(
+                    'emails.contact-alert',
+                    [
+                        'ticketSubject' => $fresh->subject,
+                        'senderName' => $fresh->name,
+                        'senderEmail' => $fresh->email,
+                        'orderRef' => $fresh->order_ref,
+                        'dateLabel' => $fresh->date_label,
+                        'messageBody' => $fresh->message,
+                    ],
+                    static function ($mail) use ($fresh, $recipients) {
+                        $mail->to($recipients)
+                            ->replyTo($fresh->email, $fresh->name)
+                            ->subject("[Vishu eStore Contact] {$fresh->subject}");
+                    }
+                );
             } catch (\Throwable $e) {
                 \Illuminate\Support\Facades\Log::warning('Contact form notification email failed', [
                     'ticket_id' => $fresh->id,
