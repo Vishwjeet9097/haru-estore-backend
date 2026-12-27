@@ -180,6 +180,9 @@ class AdminProductController extends Controller
             'isBestSeller' => 'is_best_seller',
             'isBundle' => 'is_bundle',
             'isFree' => 'is_free',
+            'freeStartsAt' => 'free_starts_at',
+            'freeEndsAt' => 'free_ends_at',
+            'freeCountries' => 'free_countries',
             'publishStatus' => 'publish_status',
             'art' => 'art',
             'accentBg' => 'accent_bg',
@@ -190,6 +193,7 @@ class AdminProductController extends Controller
         ];
 
         $oldSlug = $product->slug;
+        $wasFree = (bool) $product->is_free;
         foreach ($map as $camel => $snake) {
             if (array_key_exists($camel, $input)) {
                 $product->{$snake} = $input[$camel];
@@ -197,6 +201,12 @@ class AdminProductController extends Controller
         }
         $product->has_real_pdf = ! empty($product->pdf_filename);
         $product->save();
+
+        if ($wasFree !== (bool) $product->is_free) {
+            $actor = $request->user()?->name ?: 'Admin';
+            $stateLabel = $product->is_free ? 'turned ON freebie' : 'turned OFF freebie';
+            ActivityLog::record('Freebies', "{$actor} {$stateLabel} for {$product->title}");
+        }
 
         if ($oldSlug && $product->slug && $oldSlug !== $product->slug) {
             \App\Models\RedirectRule::updateOrCreate(

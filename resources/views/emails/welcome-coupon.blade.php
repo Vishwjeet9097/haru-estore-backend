@@ -3,7 +3,7 @@
 @section('content')
   <div style="text-align:center;margin-bottom:22px;">
     <div style="display:inline-block;padding:8px 16px;border-radius:999px;background-color:#F3DFD6;border:1px solid #E8CFC4;color:#A9543F;font-size:12px;font-weight:700;margin-bottom:14px;">
-      A little welcome gift from Haru
+      A little welcome gift from Vishu eStore
     </div>
     <h1 style="margin:0;font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:700;color:#3D3028;line-height:1.25;">
       {{ $coupon->discount_percent }}% Off Your First Order!

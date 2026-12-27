@@ -68,7 +68,9 @@ class AdminController extends Controller
             : 'month';
 
         $orders = Order::with(['items', 'downloads'])->get();
-        $paidOrders = $orders->where('status', 'paid');
+        $freeOrders = $orders->filter(fn (Order $o) => ($o->order_type ?? 'paid') === 'free' || (int) $o->total === 0);
+        // Strictly exclude FREE orders from paid revenue and AOV
+        $paidOrders = $orders->filter(fn (Order $o) => $o->status === 'paid' && ($o->order_type ?? 'paid') !== 'free' && (int) $o->total > 0);
         $products = Product::with('reviews')->get();
 
         $totalRevenue = (int) $paidOrders->sum('total');
@@ -173,6 +175,8 @@ class AdminController extends Controller
             'summary' => [
                 'totalRevenue' => $totalRevenue,
                 'paidOrdersCount' => $paidCount,
+                'freeOrdersCount' => $freeOrders->count(),
+                'freeClaimsTotal' => (int) $products->sum('free_claims_count'),
                 'failedOrdersCount' => $orders->where('status', 'failed')->count(),
                 'pendingOrdersCount' => $orders->where('status', 'pending')->count(),
                 'avgOrderValue' => $avgOrder,

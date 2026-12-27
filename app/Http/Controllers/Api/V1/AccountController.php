@@ -69,7 +69,7 @@ class AccountController extends Controller
         EmailLog::create([
             'external_id' => 'eml-' . time() . '-' . substr(bin2hex(random_bytes(2)), 0, 4),
             'to' => $user->email,
-            'subject' => 'Account deletion request received — Haru eStore',
+            'subject' => 'Account deletion request received — Vishu eStore',
             'category' => 'Account Deletion',
             'body_preview' => 'Your deletion request has been logged for review.',
             'sent_at_label' => now('Asia/Kolkata')->format('d M, H:i'),

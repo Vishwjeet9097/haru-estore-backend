@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\AccountController;
 use App\Http\Controllers\Api\V1\AdminAiController;
 use App\Http\Controllers\Api\V1\AdminController;
+use App\Http\Controllers\Api\V1\AdminJournalAiController;
 use App\Http\Controllers\Api\V1\AdminJournalController;
 use App\Http\Controllers\Api\V1\AdminProductController;
 use App\Http\Controllers\Api\V1\AdminResearchController;
@@ -19,6 +20,7 @@ Route::prefix('v1')->middleware('e2ee')->group(function () {
     Route::get('/menus', [AdminUiController::class, 'publicMenus']);
     Route::get('/blog', [AdminJournalController::class, 'publicIndex']);
     Route::get('/blog/{slug}', [AdminJournalController::class, 'publicShow']);
+    Route::post('/blog/{slug}/event', [AdminJournalController::class, 'recordEvent'])->middleware('throttle:30,1');
     Route::get('/products/{slug}', [CatalogController::class, 'showProduct']);
     Route::get('/previews/{slug}/{page}', [CatalogController::class, 'preview']);
     Route::post('/freebies/{slug}/unlock', [CatalogController::class, 'unlockFreebie'])->middleware('throttle:20,1');
@@ -64,6 +66,7 @@ Route::prefix('v1')->middleware('e2ee')->group(function () {
         Route::post('/account/password', [AccountController::class, 'updatePassword'])->middleware('throttle:10,1');
         Route::post('/account/deletion-request', [AccountController::class, 'requestDeletion'])->middleware('throttle:5,1');
 
+        Route::post('/freebies/{slug}/claim', [OrderController::class, 'claimFreebieProduct'])->middleware('throttle:15,1');
         Route::post('/orders/checkout', [OrderController::class, 'checkout'])->middleware('throttle:20,1');
         Route::post('/orders/{orderId}/verify-payment', [OrderController::class, 'verifyPayment'])->middleware('throttle:20,1');
         Route::get('/orders/mine', [OrderController::class, 'mine'])->middleware('throttle:60,1');
@@ -135,6 +138,13 @@ Route::prefix('v1')->middleware('e2ee')->group(function () {
         Route::patch('/posts/{id}', [AdminJournalController::class, 'update']);
         Route::delete('/posts/{id}', [AdminJournalController::class, 'destroy']);
         Route::post('/posts/{id}/restore', [AdminJournalController::class, 'restore']);
+        Route::get('/posts/{id}/versions', [AdminJournalController::class, 'listVersions']);
+        Route::post('/posts/{id}/versions/{versionId}/restore', [AdminJournalController::class, 'restoreVersion']);
+
+        // AI Journal Writer (admin only, rate limited, spend-limit guarded)
+        Route::post('/journal-ai/topics', [AdminJournalAiController::class, 'topics'])->middleware('throttle:10,1');
+        Route::post('/journal-ai/generate', [AdminJournalAiController::class, 'generate'])->middleware('throttle:6,1');
+        Route::post('/journal-ai/regenerate-field', [AdminJournalAiController::class, 'regenerateField'])->middleware('throttle:15,1');
 
         Route::get('/trash', [AdminController::class, 'trashIndex']);
         Route::post('/trash/{type}/{id}/restore', [AdminController::class, 'restoreTrash']);

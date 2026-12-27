@@ -93,7 +93,8 @@ class Product extends Model
         'pdf_filename', 'pdf_storage_path', 'pdf_size_bytes', 'pdf_mime_type',
         'month_illustrations', 'has_real_pdf', 'pdf_sizes', 'preview_pages',
         'short_description', 'meta_title', 'meta_description', 'image_alt',
-        'is_new', 'is_best_seller', 'is_bundle', 'is_free', 'is_demo',
+        'is_new', 'is_best_seller', 'is_bundle', 'is_free', 'free_starts_at',
+        'free_ends_at', 'free_countries', 'free_claims_count', 'is_demo',
         'publish_status', 'scheduled_at', 'art', 'accent_bg', 'description',
         'whats_included', 'tags', 'active',
     ];
@@ -115,10 +116,51 @@ class Product extends Model
             'is_best_seller' => 'boolean',
             'is_bundle' => 'boolean',
             'is_free' => 'boolean',
+            'free_starts_at' => 'datetime',
+            'free_ends_at' => 'datetime',
+            'free_countries' => 'array',
+            'free_claims_count' => 'integer',
             'is_demo' => 'boolean',
             'active' => 'boolean',
             'scheduled_at' => 'datetime',
         ];
+    }
+
+    public function isFreeRightNow(?string $country = null): bool
+    {
+        if (! $this->is_free) {
+            return false;
+        }
+        $flag = SiteSetting::where('key', 'freebies_enabled')->value('value');
+        if ($flag !== null && in_array(strtolower((string) $flag), ['0', 'false', 'off', 'no'], true)) {
+            return false;
+        }
+        $now = now();
+        if ($this->free_starts_at && $now->lt($this->free_starts_at)) {
+            return false;
+        }
+        if ($this->free_ends_at && $now->gt($this->free_ends_at)) {
+            return false;
+        }
+        $allowed = is_array($this->free_countries)
+            ? array_values(array_filter(array_map('strtoupper', array_map('trim', $this->free_countries))))
+            : [];
+        if (! empty($allowed) && $country !== null && trim($country) !== '') {
+            if (! in_array(strtoupper(trim($country)), $allowed, true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public function effectivePrice(?string $country = null): int
+    {
+        if ($this->isFreeRightNow($country)) {
+            return 0;
+        }
+
+        return $this->sale_price !== null ? (int) $this->sale_price : (int) $this->price;
     }
 
     public function reviews(): HasMany
@@ -171,6 +213,12 @@ class Product extends Model
             'isBestSeller' => (bool) $this->is_best_seller,
             'isBundle' => (bool) $this->is_bundle,
             'isFree' => (bool) $this->is_free,
+            'isFreeNow' => $this->isFreeRightNow(),
+            'effectivePrice' => $this->effectivePrice(),
+            'freeStartsAt' => $this->free_starts_at?->toIso8601String(),
+            'freeEndsAt' => $this->free_ends_at?->toIso8601String(),
+            'freeCountries' => is_array($this->free_countries) ? array_values($this->free_countries) : [],
+            'freeClaimsCount' => (int) ($this->free_claims_count ?? 0),
             'isDemo' => (bool) $this->is_demo,
             'publishStatus' => $this->publish_status,
             'art' => $this->art,

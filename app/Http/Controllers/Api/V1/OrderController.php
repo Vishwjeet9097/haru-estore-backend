@@ -70,7 +70,7 @@ class OrderController extends Controller
                 'code' => $coupon->code,
                 'discountPercent' => (int) $coupon->discount_percent,
                 'minOrder' => (int) $coupon->min_order,
-                'description' => $coupon->description ?: "Save {$coupon->discount_percent}% on your very first order at Haru eStore.",
+                'description' => $coupon->description ?: "Save {$coupon->discount_percent}% on your very first order at Vishu eStore.",
                 'endsAt' => $coupon->ends_at?->toIso8601String(),
             ],
         ]);
@@ -224,6 +224,121 @@ class OrderController extends Controller
         ]);
     }
 
+    public function claimFreebieProduct(Request $request, string $slug): JsonResponse
+    {
+        $user = $request->user();
+        if (\App\Services\DisposableEmailGuard::isDisposable((string) $user->email)) {
+            return response()->json([
+                'error' => \App\Services\DisposableEmailGuard::rejectionMessage(),
+                'reasonCode' => 'disposable_email',
+            ], 422);
+        }
+
+        $product = Product::where('slug', $slug)
+            ->where('active', true)
+            ->where('publish_status', 'published')
+            ->first();
+
+        if (! $product) {
+            return response()->json(['error' => 'Product not found.'], 404);
+        }
+
+        $country = $request->input('country');
+        if (! $product->isFreeRightNow(is_string($country) ? $country : null)) {
+            return response()->json([
+                'error' => 'This product is not currently available as a freebie.',
+                'reasonCode' => 'not_free_now',
+            ], 422);
+        }
+
+        // One claim per user per product — return existing grant if already claimed
+        $existingOrder = Order::with(['items', 'downloads'])
+            ->where('user_id', $user->id)
+            ->where('order_type', 'free')
+            ->where('status', 'paid')
+            ->whereHas('items', fn ($q) => $q->where('product_id', $product->id))
+            ->first();
+
+        if ($existingOrder) {
+            return response()->json([
+                'alreadyClaimed' => true,
+                'order' => $existingOrder->toApiArray(),
+                'message' => 'Already in your Library — download it anytime!',
+            ], 200);
+        }
+
+        $marketingConsent = (bool) $request->boolean('marketingConsent', false);
+        $orderNumber = 'FREE-' . now('Asia/Kolkata')->format('Ymd') . '-' . strtoupper(Str::random(4));
+
+        $order = DB::transaction(function () use ($user, $product, $orderNumber, $marketingConsent) {
+            $ord = Order::create([
+                'external_id' => 'ord-free-' . time() . '-' . substr(bin2hex(random_bytes(2)), 0, 4),
+                'order_number' => $orderNumber,
+                'user_id' => $user->id,
+                'customer_name' => $user->name,
+                'customer_email' => $user->email,
+                'is_guest' => false,
+                'is_demo' => false,
+                'subtotal' => 0,
+                'discount' => 0,
+                'coupon_code' => null,
+                'gst_amount' => 0,
+                'total' => 0,
+                'payment_method' => 'free',
+                'razorpay_payment_id' => 'FREE_' . strtoupper(Str::random(10)),
+                'razorpay_order_id' => 'free_' . Str::random(10),
+                'status' => 'paid',
+                'order_type' => 'free',
+                'marketing_consent' => $marketingConsent,
+            ]);
+
+            OrderItem::create([
+                'order_id' => $ord->id,
+                'product_id' => $product->id,
+                'product_external_id' => $product->external_id,
+                'title' => $product->title,
+                'price' => 0,
+                'quantity' => 1,
+                'format' => $product->format,
+            ]);
+
+            DownloadGrant::create([
+                'token' => 'dl_' . Str::random(32),
+                'order_id' => $ord->id,
+                'product_id' => $product->id,
+                'product_external_id' => $product->external_id,
+                'product_title' => $product->title,
+                'format' => $product->format,
+                'file_size' => $product->file_size ?? '2 MB',
+                'expires_at' => now()->addDays(30),
+                'max_downloads' => 5,
+                'downloads_used' => 0,
+                'art' => $product->art ?? 'planner-daily',
+            ]);
+
+            $product->increment('free_claims_count');
+            ActivityLog::record('Freebies', "Freebie claimed: {$product->title} by {$user->email}");
+
+            return $ord;
+        });
+
+        $order->load(['items', 'downloads']);
+        $orderId = $order->id;
+        $payId = (string) $order->razorpay_payment_id;
+        dispatch(static function () use ($orderId, $payId) {
+            $fresh = Order::with('items')->find($orderId);
+            if ($fresh) {
+                app(HaruMailer::class)->sendOrderConfirmation($fresh, $payId);
+            }
+        })->afterResponse();
+
+        return response()->json([
+            'alreadyClaimed' => false,
+            'order' => $order->toApiArray(),
+            'message' => "Yay! {$product->title} is now in your Library for free.",
+        ], 201);
+    }
+
     public function checkout(Request $request): JsonResponse
     {
         $user = $request->user();
@@ -264,12 +379,17 @@ class OrderController extends Controller
         }
 
         $subtotal = 0;
+        $paidSubtotal = 0;
         $productSubtotals = [];
+        $country = $request->input('country');
         foreach ($ids as $pid) {
             $p = $products[$pid];
-            $effectivePrice = $p->sale_price !== null ? (int) $p->sale_price : (int) $p->price;
+            $effectivePrice = $p->effectivePrice(is_string($country) ? $country : null);
             $productSubtotals[$pid] = $effectivePrice;
             $subtotal += $effectivePrice;
+            if ($effectivePrice > 0) {
+                $paidSubtotal += $effectivePrice;
+            }
         }
 
         $discount = 0;
@@ -283,7 +403,8 @@ class OrderController extends Controller
                     'reasonCode' => 'not_found',
                 ], 422);
             }
-            $eval = $coupon->evaluateForCart($subtotal, $productSubtotals, $user->id);
+            // Coupons and minimum order strictly apply to PAID items only (mixed cart safe!)
+            $eval = $coupon->evaluateForCart($paidSubtotal, array_filter($productSubtotals, fn ($v) => $v > 0), $user->id);
             if (! $eval['ok']) {
                 return response()->json([
                     'error' => $eval['error'],
@@ -294,11 +415,12 @@ class OrderController extends Controller
             $appliedCode = $coupon->code;
         }
 
-        $taxable = max(0, $subtotal - $discount);
-        $gstAmount = $data['wantGst'] ? (int) round($taxable * 0.18) : 0;
+        $taxable = max(0, $paidSubtotal - $discount);
+        $gstAmount = $taxable > 0 && $data['wantGst'] ? (int) round($taxable * 0.18) : 0;
         $total = $taxable + $gstAmount;
-        $useRazorpay = $this->hasLiveRazorpay();
-        $orderNumber = 'HARU-' . now('Asia/Kolkata')->format('Ymd') . '-' . strtoupper(Str::random(4));
+        $isFreeOrder = ($total === 0);
+        $useRazorpay = ! $isFreeOrder && $this->hasLiveRazorpay();
+        $orderNumber = 'VISHU-' . now('Asia/Kolkata')->format('Ymd') . '-' . strtoupper(Str::random(4));
         $razorpayOrderId = 'order_' . Str::random(14);
 
         if ($useRazorpay) {
@@ -565,7 +687,7 @@ class OrderController extends Controller
         }
 
         $product = $grant->product;
-        $filename = basename($product?->pdf_filename ?: (($product?->slug ?: 'haru-edition') . '.pdf'));
+        $filename = basename($product?->pdf_filename ?: (($product?->slug ?: 'vishu-edition') . '.pdf'));
         $path = Storage::disk('local')->path("pdfs/{$filename}");
 
         if (! file_exists($path)) {

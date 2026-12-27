@@ -56,7 +56,7 @@ class AuthController extends Controller
         $user = User::updateOrCreate(
             ['email' => strtolower($data['email'])],
             [
-                'name' => 'Haru Store Owner',
+                'name' => 'Vishu eStore Owner',
                 'password' => Hash::make($data['password']),
                 'role' => 'admin',
                 'age_confirmed_18_plus' => true,
@@ -84,7 +84,7 @@ class AuthController extends Controller
             $user = User::firstOrCreate(
                 ['email' => $email],
                 [
-                    'name' => 'Haru Store Owner',
+                    'name' => 'Vishu eStore Owner',
                     'password' => Hash::make(Str::random(32)),
                     'role' => 'admin',
                     'age_confirmed_18_plus' => true,
@@ -156,7 +156,7 @@ class AuthController extends Controller
             return response(view('emails.verify-result', [
                 'success' => false,
                 'title' => 'Verification link expired',
-                'message' => 'This verification link is invalid or has expired. Sign in to your Haru eStore account to request a fresh link.',
+                'message' => 'This verification link is invalid or has expired. Sign in to your Vishu eStore account to request a fresh link.',
                 'redirectUrl' => "{$frontendUrl}/account",
             ]), 403)->header('Content-Type', 'text/html; charset=UTF-8');
         }
@@ -167,7 +167,7 @@ class AuthController extends Controller
             return response(view('emails.verify-result', [
                 'success' => false,
                 'title' => 'Account not found',
-                'message' => 'We could not match this verification link to an active Haru eStore account.',
+                'message' => 'We could not match this verification link to an active Vishu eStore account.',
                 'redirectUrl' => "{$frontendUrl}/account",
             ]), 404)->header('Content-Type', 'text/html; charset=UTF-8');
         }
@@ -181,7 +181,7 @@ class AuthController extends Controller
         return response(view('emails.verify-result', [
             'success' => true,
             'title' => 'Your email is verified!',
-            'message' => "Thank you, {$user->name}! Your Haru eStore account is now confirmed and ready for instant PDF downloads.",
+            'message' => "Thank you, {$user->name}! Your Vishu eStore account is now confirmed and ready for instant PDF downloads.",
             'redirectUrl' => "{$frontendUrl}/account",
         ]), 200)->header('Content-Type', 'text/html; charset=UTF-8');
     }
@@ -665,7 +665,7 @@ class AuthController extends Controller
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Google Sign-In · Haru eStore</title>
+    <title>Google Sign-In · Vishu eStore</title>
     <style>
       body { font-family: system-ui, -apple-system, sans-serif; background: #FAF5F1; color: #3D3028; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 24px; text-align: center; }
       p { max-width: 360px; font-size: 14px; line-height: 1.5; }

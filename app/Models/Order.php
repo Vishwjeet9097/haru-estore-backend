@@ -14,7 +14,7 @@ class Order extends Model
         'external_id', 'order_number', 'user_id', 'customer_name', 'customer_email',
         'is_guest', 'is_demo', 'subtotal', 'discount', 'coupon_code', 'gst_amount',
         'total', 'gstin', 'company_name', 'billing_state', 'payment_method',
-        'razorpay_payment_id', 'razorpay_order_id', 'status',
+        'razorpay_payment_id', 'razorpay_order_id', 'status', 'order_type', 'marketing_consent',
     ];
 
     protected function casts(): array
@@ -22,6 +22,7 @@ class Order extends Model
         return [
             'is_guest' => 'boolean',
             'is_demo' => 'boolean',
+            'marketing_consent' => 'boolean',
         ];
     }
 
@@ -69,6 +70,8 @@ class Order extends Model
             'razorpayPaymentId' => $this->razorpay_payment_id ?? '',
             'razorpayOrderId' => $this->razorpay_order_id ?? '',
             'status' => $this->status,
+            'orderType' => $this->order_type ?: 'paid',
+            'marketingConsent' => (bool) ($this->marketing_consent ?? false),
             'downloads' => $this->downloads->map(fn (DownloadGrant $g) => $g->toApiArray())->values()->all(),
         ];
     }

@@ -20,8 +20,8 @@ class SiteSetting extends Model
     {
         $row = self::where('key', 'store_settings')->first();
         $defaults = [
-            'brandName' => 'Haru',
-            'koreanName' => '하루',
+            'brandName' => 'Vishu',
+            'koreanName' => 'Vishu eStore',
             'tagline' => 'Little things for lovely days.',
             'logoMode' => 'horizontal',
             'demoMode' => config('haru.demo_mode', true),
@@ -34,7 +34,7 @@ class SiteSetting extends Model
             'grievanceEmail' => 'grievance@harupaper.in',
             'whatsappNumber' => '919800012345',
             'studioCity' => 'Bengaluru, India',
-            'businessLegalName' => 'Haru Digital Stationery Studio',
+            'businessLegalName' => 'Vishu eStore',
             'gstNumber' => '29AABCH1234F1Z5',
             'activeThemePreset' => 'haru-default',
             'theme' => [
@@ -91,7 +91,7 @@ class SiteSetting extends Model
                 'categoriesTitle' => 'Shop by category',
                 'newArrivalsEyebrow' => 'Fresh off the studio desk',
                 'newArrivalsTitle' => 'New arrivals',
-                'journalEyebrow' => 'From the Haru journal',
+                'journalEyebrow' => 'From the Vishu eStore journal',
                 'journalTitle' => 'Parent & planning tips',
             ],
         ];
@@ -180,7 +180,7 @@ class SiteSetting extends Model
                 ['id' => 'fshop-free', 'label' => 'Freebies', 'view' => 'freebies', 'enabled' => true, 'sortOrder' => 6],
             ],
             'footerHelpful' => [
-                ['id' => 'fhelp-about', 'label' => 'About Haru', 'view' => 'about', 'enabled' => true, 'sortOrder' => 1],
+                ['id' => 'fhelp-about', 'label' => 'About Vishu eStore', 'view' => 'about', 'enabled' => true, 'sortOrder' => 1],
                 ['id' => 'fhelp-blog', 'label' => 'Blog', 'view' => 'journal', 'enabled' => true, 'sortOrder' => 2],
                 ['id' => 'fhelp-faq', 'label' => 'FAQ', 'view' => 'faq', 'enabled' => true, 'sortOrder' => 3],
                 ['id' => 'fhelp-contact', 'label' => 'Contact', 'view' => 'contact', 'enabled' => true, 'sortOrder' => 4],

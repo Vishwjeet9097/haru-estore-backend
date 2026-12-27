@@ -14,6 +14,16 @@ use Illuminate\Support\Facades\File;
 
 class SpaController extends Controller
 {
+    public function redirectToStorefront(): Response
+    {
+        $targetUrl = rtrim((string) config('haru.storefront_url', 'https://vishuestore.com'), '/');
+
+        return response()
+            ->view('backend-redirect', ['targetUrl' => $targetUrl], 200)
+            ->header('X-Robots-Tag', 'noindex, nofollow')
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate');
+    }
+
     public function index(Request $request): Response|\Illuminate\Http\RedirectResponse
     {
         $path = '/' . ltrim($request->path(), '/');
@@ -93,7 +103,7 @@ class SpaController extends Controller
                         : $baseUrl . '/' . ltrim($product->image_url, '/');
                 }
 
-                $price = $product->sale_price !== null ? (int) $product->sale_price : (int) $product->price;
+                $price = $product->effectivePrice();
                 $productSchema = [
                     '@context' => 'https://schema.org',
                     '@type' => 'Product',
@@ -191,7 +201,7 @@ class SpaController extends Controller
         }
         $html = File::exists($distHtml)
             ? File::get($distHtml)
-            : '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Haru eStore</title></head><body><div id="root">Build frontend with npm run build.</div></body></html>';
+            : '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Vishu eStore</title></head><body><div id="root">Build frontend with npm run build.</div></body></html>';
 
         $t = e($meta['title']);
         $d = e(mb_substr(strip_tags($meta['description']), 0, 160));

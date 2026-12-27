@@ -16,6 +16,13 @@ class ExampleTest extends TestCase
         $response = $this->get('/');
 
         $response->assertStatus(200);
-        $response->assertViewIs('welcome');
+        $response->assertViewIs('backend-redirect');
+        $response->assertSee('https://vishuestore.com');
+        $response->assertHeader('X-Robots-Tag', 'noindex, nofollow');
+
+        $this->get('/shop')
+            ->assertStatus(200)
+            ->assertViewIs('backend-redirect')
+            ->assertSee('https://vishuestore.com');
     }
 }

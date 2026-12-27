@@ -17,7 +17,7 @@
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#FAF5F1;border:1px dashed #DFCFC2;border-radius:18px;margin-bottom:24px;">
     <tr>
       <td style="padding:18px 22px;font-size:13px;line-height:1.7;color:#3D3028;">
-        <div style="font-weight:700;color:#A9543F;margin-bottom:6px;">What awaits inside your Haru shelf:</div>
+        <div style="font-weight:700;color:#A9543F;margin-bottom:6px;">What awaits inside your Vishu eStore shelf:</div>
         <div>&#10003;&nbsp; Instant A4 &amp; US Letter printable PDF downloads</div>
         <div>&#10003;&nbsp; Order history, download links &amp; optional GST invoices</div>
         <div>&#10003;&nbsp; Calm, screen-free planners &amp; bilingual kids’ learning sheets</div>

@@ -9,7 +9,7 @@
       @if(!empty($forAdmin))
         New paid order received!
       @else
-        Your Haru downloads are ready, {{ $order->customer_name }}!
+        Your Vishu eStore downloads are ready, {{ $order->customer_name }}!
       @endif
     </h1>
     <p style="margin:10px auto 0;max-width:460px;font-size:14px;line-height:1.6;color:#6F625A;">

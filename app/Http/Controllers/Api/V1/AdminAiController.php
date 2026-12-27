@@ -57,7 +57,7 @@ class AdminAiController extends Controller
 
         if ($apiKey) {
             try {
-                $prompt = "You are a digital stationery copywriter for Haru eStore (India, INR). "
+                $prompt = "You are a digital stationery copywriter for Vishu eStore (India, INR). "
                     . "Given this PDF ({$pageCount} pages, filename {$safe}) with extracted text:\n{$snippet}\n\n"
                     . "Return ONLY valid JSON with keys: title, slug, category (one of kids-learning,calendars-2027,planners,ebooks,printables,bundles), "
                     . "shortDescription, longDescription, whatsIncluded (array of strings), pages (int), format, language, tags (array), "
@@ -130,7 +130,7 @@ class AdminAiController extends Controller
                 'format' => 'PDF (A4 + US Letter)',
                 'language' => str_contains($lower, 'hangul') || str_contains($lower, 'korean') ? 'English + Korean (Hangul)' : 'English',
                 'tags' => array_values(array_unique([$category, 'printable', 'pdf', '2027'])),
-                'metaTitle' => "{$baseTitle} | Haru eStore",
+                'metaTitle' => "{$baseTitle} | Vishu eStore",
                 'metaDescription' => "Download {$baseTitle} ({$pageCount} pages, PDF) for home printing and tablets.",
                 'imageAlt' => "{$baseTitle} printable PDF cover preview",
                 'suggestedPrice' => $price,
@@ -153,7 +153,7 @@ class AdminAiController extends Controller
         $ticket = ! empty($data['ticketId']) ? SupportTicket::where('external_id', $data['ticketId'])->first() : null;
 
         if ($task === 'product_copy') {
-            $title = $product?->title ?? ($data['brief'] ?: 'Haru Printable Edition');
+            $title = $product?->title ?? ($data['brief'] ?: 'Vishu Printable Edition');
             return response()->json([
                 'task' => $task,
                 'model' => 'haru-assistant',
@@ -161,7 +161,7 @@ class AdminAiController extends Controller
                     'subtitle' => "Calm, print-ready digital edition of {$title} formatted for A4 & tablets.",
                     'description' => "{$title} brings gentle structure to your desk. Designed for crisp home printing on Indian A4 paper or smooth annotation in Goodnotes and Notability.",
                     'whatsIncluded' => ['Print-ready A4 PDF', 'US Letter layout', 'Tablet-friendly margins'],
-                    'tags' => ['printable', 'pdf', 'calm-living', 'haru'],
+                    'tags' => ['printable', 'pdf', 'calm-living', 'vishu'],
                     'faqs' => [
                         ['q' => 'Can I print this at home?', 'a' => 'Yes, select Actual Size on standard A4 paper.'],
                     ],
@@ -170,15 +170,15 @@ class AdminAiController extends Controller
         }
 
         if ($task === 'seo_pack') {
-            $title = $product?->title ?? 'Haru Digital Stationery';
+            $title = $product?->title ?? 'Vishu Digital Stationery';
             return response()->json([
                 'task' => $task,
                 'model' => 'haru-assistant',
                 'result' => [
-                    'metaTitle' => "{$title} — Printable PDF | Haru eStore",
+                    'metaTitle' => "{$title} — Printable PDF | Vishu eStore",
                     'metaDescription' => "Instant PDF download of {$title} for home printing in India and tablet planning.",
                     'suggestedSlug' => Str::slug($title),
-                    'keywords' => ['printable pdf india', 'haru stationery', Str::slug($title, ' ')],
+                    'keywords' => ['printable pdf india', 'vishu stationery', Str::slug($title, ' ')],
                 ],
             ]);
         }
@@ -189,7 +189,7 @@ class AdminAiController extends Controller
                 'task' => $task,
                 'model' => 'haru-assistant',
                 'result' => [
-                    'reply' => "Hi {$name}, thank you for reaching out to Haru! We have checked your request and are happy to help. Please let us know your order number if you need a fresh download link.",
+                    'reply' => "Hi {$name}, thank you for reaching out to Vishu eStore! We have checked your request and are happy to help. Please let us know your order number if you need a fresh download link.",
                     'suggestedStatus' => 'replied',
                 ],
             ]);
