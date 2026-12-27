@@ -128,6 +128,54 @@ Route::prefix('v1')->middleware('e2ee')->group(function () {
         Route::post('/orders/{id}/refund', [AdminController::class, 'refundOrder']);
         Route::post('/orders/{id}/reset-downloads', [AdminController::class, 'resetOrderDownloads']);
 
+        // Razorpay Payment Mode Toggle (TEST <-> LIVE)
+        Route::get('/payment-mode', function () {
+            $rzp = \App\Services\RazorpayConfig::active();
+            return response()->json([
+                'mode' => $rzp['mode'],
+                'testConfigured' => $rzp['test_configured'],
+                'liveConfigured' => $rzp['live_configured'],
+            ]);
+        });
+        Route::post('/payment-mode', function (\Illuminate\Http\Request $request) {
+            $data = $request->validate([
+                'mode' => ['required', 'in:test,live'],
+            ]);
+            $rzp = \App\Services\RazorpayConfig::active();
+            $target = $data['mode'];
+
+            if ($target === 'live' && ! $rzp['live_configured']) {
+                return response()->json([
+                    'error' => 'Live Razorpay keys are not configured in backend .env (RAZORPAY_LIVE_KEY_ID / RAZORPAY_LIVE_KEY_SECRET).',
+                ], 422);
+            }
+            if ($target === 'test' && ! $rzp['test_configured']) {
+                return response()->json([
+                    'error' => 'Test Razorpay keys are not configured in backend .env (RAZORPAY_TEST_KEY_ID / RAZORPAY_TEST_KEY_SECRET).',
+                ], 422);
+            }
+
+            $current = \App\Models\SiteSetting::getSettings();
+            $previous = $rzp['mode'];
+            $current['razorpayMode'] = $target;
+            \App\Models\SiteSetting::updateOrCreate(
+                ['key' => 'store_settings'],
+                ['value' => $current]
+            );
+            \App\Models\ActivityLog::record(
+                'Payments',
+                'Admin switched Razorpay payment mode: ' . strtoupper($previous) . ' -> ' . strtoupper($target)
+            );
+
+            return response()->json([
+                'ok' => true,
+                'mode' => $target,
+                'testConfigured' => $rzp['test_configured'],
+                'liveConfigured' => $rzp['live_configured'],
+                'message' => 'Payment mode switched to ' . strtoupper($target) . '!',
+            ]);
+        });
+
         // Support Mail Inbox (Hostinger IMAP/SMTP — zero ext-imap dependency)
         Route::get('/inbox', [AdminInboxController::class, 'index']);
         Route::get('/inbox/{uid}', [AdminInboxController::class, 'show'])->whereNumber('uid');

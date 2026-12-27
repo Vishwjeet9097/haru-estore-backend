@@ -43,30 +43,9 @@ class AuthController extends Controller
 
     public function adminSetup(Request $request, PayloadCryptoService $crypto): JsonResponse
     {
-        if (config('haru.admin_passcode') || User::where('role', 'admin')->exists()) {
-            return response()->json(['error' => 'Admin password is already configured.'], 409);
-        }
-
-        $payload = $crypto->decryptRequestData($request);
-        $data = Validator::make($payload, [
-            'email' => ['required', 'email', 'max:160'],
-            'password' => ['required', 'string', 'min:8', 'max:120'],
-        ])->validate();
-
-        $user = User::updateOrCreate(
-            ['email' => strtolower($data['email'])],
-            [
-                'name' => 'Vishu eStore Owner',
-                'password' => Hash::make($data['password']),
-                'role' => 'admin',
-                'age_confirmed_18_plus' => true,
-                'joined_at' => now()->toDateString(),
-                'staff_role' => 'Owner',
-                'staff_permissions' => 'Full store access',
-            ]
-        );
-
-        return $this->issueTokenResponse($request, $user, 'Claimed first-run Admin password');
+        return response()->json([
+            'error' => 'Admin setup endpoint is permanently disabled for security. Manage admin accounts directly in the database.',
+        ], 403);
     }
 
     public function adminLogin(Request $request, PayloadCryptoService $crypto): JsonResponse

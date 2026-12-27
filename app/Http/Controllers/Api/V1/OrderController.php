@@ -34,21 +34,21 @@ class OrderController extends Controller
     private function hasLiveRazorpay(): bool
     {
         $demoMode = (bool) config('haru.demo_mode');
-        $keyId = (string) config('haru.razorpay.key_id');
-        $keySecret = (string) config('haru.razorpay.key_secret');
+        $rzp = \App\Services\RazorpayConfig::active();
 
-        return ! $demoMode && ! $this->isPlaceholderKey($keyId) && ! $this->isPlaceholderKey($keySecret);
+        return ! $demoMode && ! $this->isPlaceholderKey($rzp['key_id']) && ! $this->isPlaceholderKey($rzp['key_secret']);
     }
 
     public function paymentConfig(): JsonResponse
     {
         $demoMode = (bool) config('haru.demo_mode');
-        $keyId = (string) config('haru.razorpay.key_id');
+        $rzp = \App\Services\RazorpayConfig::active();
         $hasLive = $this->hasLiveRazorpay();
 
         return response()->json([
             'mode' => $hasLive ? 'razorpay' : 'demo_bypass',
-            'keyId' => $hasLive ? $keyId : 'rzp_test_DUMMY_KEY_ID',
+            'gatewayEnv' => $rzp['mode'],
+            'keyId' => $hasLive ? $rzp['key_id'] : 'rzp_test_DUMMY_KEY_ID',
             'demoBypassAllowed' => ! $hasLive,
             'demoEmail' => $demoMode ? config('haru.demo_bypass_email') : null,
         ]);
@@ -428,8 +428,9 @@ class OrderController extends Controller
                 return response()->json(['error' => 'Order total must be at least ₹1 for online payment.'], 422);
             }
 
-            $keyId = (string) config('haru.razorpay.key_id');
-            $keySecret = (string) config('haru.razorpay.key_secret');
+            $rzp = \App\Services\RazorpayConfig::active();
+            $keyId = $rzp['key_id'];
+            $keySecret = $rzp['key_secret'];
             try {
                 $rzpRes = Http::withBasicAuth($keyId, $keySecret)
                     ->acceptJson()
@@ -536,7 +537,7 @@ class OrderController extends Controller
         if ($this->hasLiveRazorpay()) {
             $paymentId = (string) ($data['razorpay_payment_id'] ?? '');
             $signature = (string) ($data['razorpay_signature'] ?? '');
-            $keySecret = (string) config('haru.razorpay.key_secret');
+            $keySecret = \App\Services\RazorpayConfig::active()['key_secret'];
 
             if ($paymentId === '' || $signature === '') {
                 return response()->json(['error' => 'Missing Razorpay payment verification details.'], 422);
@@ -568,7 +569,7 @@ class OrderController extends Controller
 
     public function webhookRazorpay(Request $request): JsonResponse
     {
-        $secret = (string) config('haru.razorpay.webhook_secret');
+        $secret = \App\Services\RazorpayConfig::active()['webhook_secret'];
         $signature = (string) $request->header('X-Razorpay-Signature', '');
         $rawBody = $request->getContent();
 
