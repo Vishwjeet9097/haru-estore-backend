@@ -24,6 +24,7 @@ class User extends Authenticatable
         'age_confirmed_18_plus',
         'auth_provider',
         'google_id',
+        'email_verified_at',
         'joined_at',
         'staff_role',
         'staff_permissions',

@@ -399,9 +399,14 @@ class AuthController extends Controller
                 'state' => 'Karnataka',
                 'age_confirmed_18_plus' => true,
                 'auth_provider' => 'google_demo',
+                'email_verified_at' => now(),
                 'joined_at' => now()->toDateString(),
             ]
         );
+        if (! $user->email_verified_at) {
+            $user->email_verified_at = now();
+            $user->save();
+        }
 
         return $this->issueTokenResponse($request, $user);
     }
@@ -530,6 +535,11 @@ class AuthController extends Controller
                     'email_verified_at' => now(),
                     'joined_at' => now()->toDateString(),
                 ]);
+                // Explicitly persist email_verified_at for all Google sign-ups
+                if (! $user->email_verified_at) {
+                    $user->email_verified_at = now();
+                    $user->save();
+                }
                 ActivityLog::record('Auth', "New 18+ Google customer registered: {$user->email}");
             } else {
                 $dirty = false;
