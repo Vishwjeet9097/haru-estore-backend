@@ -5,10 +5,85 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Storage;
 
 class Product extends Model
 {
     use SoftDeletes;
+
+    protected static function booted(): void
+    {
+        $refreshSitemap = static function () {
+            \App\Services\SitemapGenerator::regenerate();
+        };
+
+        static::saved($refreshSitemap);
+        static::deleted($refreshSitemap);
+        static::restored($refreshSitemap);
+
+        // Permanently delete associated PDF & uploaded images from storage only on permanent (force) delete
+        // so soft-deleted products can still be safely restored from Trash.
+        static::forceDeleted(static function (Product $product) {
+            self::deleteAssociatedFiles($product);
+            \App\Services\SitemapGenerator::regenerate();
+        });
+    }
+
+    public static function deleteAssociatedFiles(Product $product): void
+    {
+        // 1. Delete PDF if no other product references it
+        if (! empty($product->pdf_filename)) {
+            $safePdf = basename((string) $product->pdf_filename);
+            $stillUsed = Product::withTrashed()
+                ->where('id', '!=', $product->id)
+                ->where('pdf_filename', $product->pdf_filename)
+                ->exists();
+            if (! $stillUsed) {
+                Storage::disk('local')->delete("pdfs/{$safePdf}");
+                if (! empty($product->pdf_storage_path)) {
+                    Storage::disk('local')->delete((string) $product->pdf_storage_path);
+                }
+            }
+        }
+
+        // 2. Delete uploaded images inside /storage/uploads/ if no other product references them
+        $candidates = array_filter([
+            $product->image_url,
+            $product->square_thumb_url,
+            $product->banner_url,
+            $product->portrait_banner_url,
+            $product->social_poster_url,
+        ]);
+        if (is_array($product->gallery_urls)) {
+            foreach ($product->gallery_urls as $g) {
+                if (is_string($g) && $g !== '') {
+                    $candidates[] = $g;
+                }
+            }
+        }
+
+        foreach (array_unique($candidates) as $url) {
+            $path = (string) parse_url((string) $url, PHP_URL_PATH);
+            if (! str_contains($path, '/storage/uploads/')) {
+                continue;
+            }
+            $rel = ltrim(substr($path, strpos($path, '/storage/') + strlen('/storage/')), '/');
+            $stillUsed = Product::withTrashed()
+                ->where('id', '!=', $product->id)
+                ->where(function ($q) use ($url, $rel) {
+                    $q->where('image_url', $url)
+                        ->orWhere('square_thumb_url', $url)
+                        ->orWhere('banner_url', $url)
+                        ->orWhere('portrait_banner_url', $url)
+                        ->orWhere('social_poster_url', $url)
+                        ->orWhere('gallery_urls', 'like', "%{$rel}%");
+                })
+                ->exists();
+            if (! $stillUsed) {
+                Storage::disk('public')->delete($rel);
+            }
+        }
+    }
     protected $fillable = [
         'external_id', 'slug', 'product_key', 'title', 'subtitle', 'category',
         'price', 'compare_at_price', 'sale_price', 'format', 'file_size', 'pages',

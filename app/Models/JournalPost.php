@@ -9,6 +9,17 @@ class JournalPost extends Model
 {
     use SoftDeletes;
 
+    protected static function booted(): void
+    {
+        $refreshSitemap = static function () {
+            \App\Services\SitemapGenerator::regenerate();
+        };
+
+        static::saved($refreshSitemap);
+        static::deleted($refreshSitemap);
+        static::restored($refreshSitemap);
+    }
+
     protected $fillable = [
         'external_id', 'slug', 'title', 'excerpt', 'category', 'read_time',
         'published_at_label', 'author', 'art', 'image_url', 'body',

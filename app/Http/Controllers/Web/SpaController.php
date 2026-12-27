@@ -240,34 +240,8 @@ class SpaController extends Controller
 
     public function sitemap(): Response
     {
-        $baseUrl = rtrim(config('app.url', url('/')), '/');
-        $today = now()->toDateString();
-
-        $staticPaths = [
-            '/', '/shop', '/kids-learning', '/freebies', '/journal',
-            '/faq', '/about', '/contact', '/terms', '/privacy',
-            '/digital-delivery', '/refund',
-        ];
-        $noindexSlugs = SeoEntry::where('noindex', true)->pluck('slug')->all();
-
-        $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
-        foreach ($staticPaths as $u) {
-            if (in_array($u, $noindexSlugs, true)) {
-                continue;
-            }
-            $xml .= "  <url><loc>" . e($baseUrl . $u) . "</loc><lastmod>{$today}</lastmod></url>\n";
-        }
-        foreach (Product::where('active', true)->where('publish_status', 'published')->get(['slug', 'updated_at']) as $p) {
-            $mod = $p->updated_at ? $p->updated_at->toDateString() : $today;
-            $xml .= "  <url><loc>" . e($baseUrl . "/product/{$p->slug}") . "</loc><lastmod>{$mod}</lastmod></url>\n";
-        }
-        foreach (JournalPost::where('published', true)->get(['slug', 'updated_at']) as $post) {
-            $mod = $post->updated_at ? $post->updated_at->toDateString() : $today;
-            $xml .= "  <url><loc>" . e($baseUrl . "/journal/{$post->slug}") . "</loc><lastmod>{$mod}</lastmod></url>\n";
-        }
-        $xml .= "</urlset>\n";
-
-        return response($xml, 200)->header('Content-Type', 'application/xml; charset=UTF-8');
+        return response(\App\Services\SitemapGenerator::buildXml(), 200)
+            ->header('Content-Type', 'application/xml; charset=UTF-8');
     }
 
     public function robots(): Response
