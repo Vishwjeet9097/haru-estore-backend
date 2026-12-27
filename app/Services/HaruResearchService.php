@@ -64,7 +64,7 @@ class HaruResearchService
             'minPriceInr' => max(1, $minPrice),
             'providers' => $this->getProviderStatus(),
             'referenceMarketplaces' => self::REFERENCE_MARKETPLACES,
-            'pdftoppmAvailable' => (bool) trim((string) @shell_exec('command -v pdftoppm 2>/dev/null')),
+            'pdftoppmAvailable' => function_exists('shell_exec') && (bool) trim((string) @shell_exec('command -v pdftoppm 2>/dev/null')),
         ];
     }
 
@@ -276,7 +276,7 @@ class HaruResearchService
             $text = '';
         }
 
-        $hasPdftoppm = (bool) trim((string) @shell_exec('command -v pdftoppm 2>/dev/null'));
+        $hasPdftoppm = function_exists('shell_exec') && (bool) trim((string) @shell_exec('command -v pdftoppm 2>/dev/null'));
         $imageNote = $hasPdftoppm
             ? 'Server supports pdftoppm page rendering.'
             : 'pdftoppm/Ghostscript not installed on this host — using direct PDF text/document inspection.';

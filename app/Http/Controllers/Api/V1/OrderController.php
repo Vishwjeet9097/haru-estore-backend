@@ -450,7 +450,11 @@ class OrderController extends Controller
         $signature = (string) $request->header('X-Razorpay-Signature', '');
         $rawBody = $request->getContent();
 
-        if (! empty($secret) && ! str_contains($secret, 'DUMMY')) {
+        $hasRealSecret = ! empty($secret) && ! str_contains($secret, 'DUMMY');
+        if (! $hasRealSecret && ! config('haru.demo_mode')) {
+            return response()->json(['error' => 'Webhook verification secret is not configured.'], 401);
+        }
+        if ($hasRealSecret) {
             $expected = hash_hmac('sha256', $rawBody, $secret);
             if (! hash_equals($expected, $signature)) {
                 return response()->json(['error' => 'Invalid webhook signature.'], 401);

@@ -60,14 +60,14 @@ Route::prefix('v1')->middleware('e2ee')->group(function () {
 
     // Authenticated Customer Routes (Sanctum)
     Route::middleware('auth:sanctum')->group(function () {
-        Route::patch('/account/profile', [AccountController::class, 'updateProfile']);
-        Route::post('/account/password', [AccountController::class, 'updatePassword']);
-        Route::post('/account/deletion-request', [AccountController::class, 'requestDeletion']);
+        Route::patch('/account/profile', [AccountController::class, 'updateProfile'])->middleware('throttle:20,1');
+        Route::post('/account/password', [AccountController::class, 'updatePassword'])->middleware('throttle:10,1');
+        Route::post('/account/deletion-request', [AccountController::class, 'requestDeletion'])->middleware('throttle:5,1');
 
         Route::post('/orders/checkout', [OrderController::class, 'checkout'])->middleware('throttle:20,1');
-        Route::post('/orders/{orderId}/verify-payment', [OrderController::class, 'verifyPayment']);
-        Route::get('/orders/mine', [OrderController::class, 'mine']);
-        Route::get('/downloads/{token}', [OrderController::class, 'download']);
+        Route::post('/orders/{orderId}/verify-payment', [OrderController::class, 'verifyPayment'])->middleware('throttle:20,1');
+        Route::get('/orders/mine', [OrderController::class, 'mine'])->middleware('throttle:60,1');
+        Route::get('/downloads/{token}', [OrderController::class, 'download'])->middleware('throttle:30,1');
     });
 
     // Protected Admin Routes (Sanctum + Admin Middleware)
