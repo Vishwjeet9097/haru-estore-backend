@@ -111,7 +111,7 @@ class SpaController extends Controller
                 'name' => $siteName,
                 'url' => $baseUrl . '/',
                 'logo' => $baseUrl . '/icon-512.png',
-                'email' => (string) ($settings['supportEmail'] ?? 'hello@harupaper.in'),
+                'email' => (string) ($settings['supportEmail'] ?? 'support@vishuestore.com'),
             ];
             $meta['schemas'][] = [
                 '@context' => 'https://schema.org',

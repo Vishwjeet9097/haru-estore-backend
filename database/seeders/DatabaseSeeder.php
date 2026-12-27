@@ -449,7 +449,7 @@ class DatabaseSeeder extends Seeder
                 'title' => 'Refund and Cancellation Policy',
                 'sections' => [
                     ['Instant Digital Products', 'Completed digital downloads are normally non-refundable.'],
-                    ['Eligible Refunds', 'Corrupted files, duplicate charges, or undownloaded orders qualify for a refund request within 7 days via hello@harupaper.in.'],
+                    ['Eligible Refunds', 'Corrupted files, duplicate charges, or undownloaded orders qualify for a refund request within 7 days via support@vishuestore.com.'],
                 ],
             ],
             'digital-delivery' => [
@@ -481,13 +481,13 @@ class DatabaseSeeder extends Seeder
             'copyright' => [
                 'title' => 'Copyright Complaints',
                 'sections' => [
-                    ['Original Artwork Notice', 'All Haru designs and layouts are protected copyright works. To report suspected infringement, email grievance@harupaper.in with URLs and ownership details.'],
+                    ['Original Artwork Notice', 'All Vishu eStore designs and layouts are protected copyright works. To report suspected infringement, email support@vishuestore.com with URLs and ownership details.'],
                 ],
             ],
             'grievance' => [
                 'title' => 'Grievance Contact (India)',
                 'sections' => [
-                    ['Grievance Officer', 'Haru Digital Stationery Studio · grievance@harupaper.in · Response acknowledgement within 48 hours and resolution target within 15 days.'],
+                    ['Grievance Officer', 'Vishu eStore · support@vishuestore.com · Response acknowledgement within 48 hours and resolution target within 15 days.'],
                 ],
             ],
             'childrens-privacy' => [

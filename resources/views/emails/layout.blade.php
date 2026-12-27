@@ -45,8 +45,8 @@
                 </div>
                 <div>
                   Need help? Reply or write to
-                  <a href="mailto:{{ config('mail.from.address', 'hello@harupaper.in') }}" style="color:#A9543F;text-decoration:none;font-weight:600;">
-                    {{ config('mail.from.address', 'hello@harupaper.in') }}
+                  <a href="mailto:support@vishuestore.com" style="color:#A9543F;text-decoration:none;font-weight:600;">
+                    support@vishuestore.com
                   </a>
                 </div>
                 <div style="font-size:11px;color:#94857C;margin-top:8px;">
