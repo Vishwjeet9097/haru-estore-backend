@@ -12,7 +12,7 @@ class SitemapGenerator
 {
     public static function buildXml(): string
     {
-        $baseUrl = rtrim((string) config('app.url', url('/')), '/');
+        $baseUrl = rtrim((string) config('haru.storefront_url', config('app.url', url('/'))), '/');
         $today = now()->toDateString();
 
         $staticPaths = [

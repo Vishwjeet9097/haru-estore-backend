@@ -75,8 +75,10 @@ class SpaController extends Controller
         $settings = SiteSetting::getSettings();
         $brand = (string) ($settings['brandName'] ?? 'Vishu');
         $siteName = "{$brand} eStore";
-        $baseUrl = rtrim(config('app.url', url('/')), '/');
-        $defaultOg = $baseUrl . '/icon-512.png';
+        $baseUrl = rtrim((string) config('haru.storefront_url', config('app.url', url('/'))), '/');
+        $defaultOg = $baseUrl . '/vishu-share-1200x630.jpg';
+        $defaultOgAlt = "{$siteName} — " . ($settings['tagline'] ?? 'Little things for lovely days.');
+        $httpStatus = 200;
 
         $isNoIndex = $request->filled('q');
         $privatePrefixes = [
@@ -92,10 +94,11 @@ class SpaController extends Controller
         }
 
         $meta = [
-            'title' => "{$siteName} — " . ($settings['tagline'] ?? 'Little things for lovely days.'),
-            'description' => (string) ($settings['heroSubtitle'] ?? 'Original 2027 calendars, planners, e-books & kids’ learning printables.'),
+            'title' => "{$siteName} | Digital Planners, 2027 Calendars & Printables",
+            'description' => "Cute digital planners, 2027 calendars, kids' learning printables and e-books. Instant PDF download from {$siteName}.",
             'canonical' => $baseUrl . ($path === '/' ? '/' : $path),
             'ogImage' => $defaultOg,
+            'ogImageAlt' => $defaultOgAlt,
             'ogType' => 'website',
             'robots' => $isNoIndex ? 'noindex, nofollow' : 'index, follow',
             'schemas' => [],
@@ -135,6 +138,7 @@ class SpaController extends Controller
                     $meta['ogImage'] = str_starts_with($product->image_url, 'http')
                         ? $product->image_url
                         : $baseUrl . '/' . ltrim($product->image_url, '/');
+                    $meta['ogImageAlt'] = "{$product->title} — {$siteName}";
                 }
 
                 $price = $product->effectivePrice();
@@ -178,6 +182,12 @@ class SpaController extends Controller
                         ['@type' => 'ListItem', 'position' => 3, 'name' => $product->title, 'item' => $meta['canonical']],
                     ],
                 ];
+            } else {
+                $httpStatus = 404;
+                $isNoIndex = true;
+                $meta['robots'] = 'noindex, nofollow';
+                $meta['title'] = "Product Not Found | {$siteName}";
+                $meta['description'] = "This product is no longer available on {$siteName}.";
             }
         } elseif (preg_match('#^/journal/([^/]+)$#', $path, $m)) {
             $post = JournalPost::where('slug', $m[1])->where('published', true)->first();
@@ -185,11 +195,18 @@ class SpaController extends Controller
                 $meta['title'] = $post->meta_title ?: "{$post->title} | {$brand} Journal";
                 $meta['description'] = $post->meta_description ?: $post->excerpt;
                 $meta['ogType'] = 'article';
+                if ($post->banner_image) {
+                    $meta['ogImage'] = str_starts_with($post->banner_image, 'http')
+                        ? $post->banner_image
+                        : $baseUrl . '/' . ltrim($post->banner_image, '/');
+                    $meta['ogImageAlt'] = $post->banner_alt ?: $post->title;
+                }
                 $meta['schemas'][] = [
                     '@context' => 'https://schema.org',
                     '@type' => 'Article',
                     'headline' => $post->title,
                     'description' => mb_substr(strip_tags((string) $meta['description']), 0, 300),
+                    'image' => [$meta['ogImage']],
                     'author' => ['@type' => 'Organization', 'name' => $post->author ?: $siteName],
                     'publisher' => ['@type' => 'Organization', 'name' => $siteName, 'logo' => ['@type' => 'ImageObject', 'url' => $baseUrl . '/icon-512.png']],
                 ];
@@ -202,6 +219,12 @@ class SpaController extends Controller
                         ['@type' => 'ListItem', 'position' => 3, 'name' => $post->title, 'item' => $meta['canonical']],
                     ],
                 ];
+            } else {
+                $httpStatus = 404;
+                $isNoIndex = true;
+                $meta['robots'] = 'noindex, nofollow';
+                $meta['title'] = "Article Not Found | {$siteName}";
+                $meta['description'] = "This article is no longer available on {$siteName}.";
             }
         } else {
             $seo = SeoEntry::where('slug', $path)->first();
@@ -241,9 +264,13 @@ class SpaController extends Controller
         $d = e(mb_substr(strip_tags($meta['description']), 0, 160));
         $c = e($meta['canonical']);
         $img = e($meta['ogImage']);
+        $imgAlt = e($meta['ogImageAlt']);
         $r = e($meta['robots']);
         $ot = e($meta['ogType']);
         $sn = e($siteName);
+        $sizeTags = $meta['ogImage'] === $defaultOg
+            ? "    <meta property=\"og:image:type\" content=\"image/jpeg\" />\n    <meta property=\"og:image:width\" content=\"1200\" />\n    <meta property=\"og:image:height\" content=\"630\" />\n"
+            : '';
 
         $headTags = "\n    <title>{$t}</title>\n"
             . "    <meta name=\"description\" content=\"{$d}\" />\n"
@@ -253,15 +280,20 @@ class SpaController extends Controller
             . "    <link rel=\"alternate\" hreflang=\"en\" href=\"{$c}\" />\n"
             . "    <link rel=\"alternate\" hreflang=\"x-default\" href=\"{$c}\" />\n"
             . "    <meta property=\"og:site_name\" content=\"{$sn}\" />\n"
+            . "    <meta property=\"og:locale\" content=\"en_IN\" />\n"
             . "    <meta property=\"og:type\" content=\"{$ot}\" />\n"
             . "    <meta property=\"og:title\" content=\"{$t}\" />\n"
             . "    <meta property=\"og:description\" content=\"{$d}\" />\n"
             . "    <meta property=\"og:image\" content=\"{$img}\" />\n"
+            . "    <meta property=\"og:image:secure_url\" content=\"{$img}\" />\n"
+            . $sizeTags
+            . "    <meta property=\"og:image:alt\" content=\"{$imgAlt}\" />\n"
             . "    <meta property=\"og:url\" content=\"{$c}\" />\n"
             . "    <meta name=\"twitter:card\" content=\"summary_large_image\" />\n"
             . "    <meta name=\"twitter:title\" content=\"{$t}\" />\n"
             . "    <meta name=\"twitter:description\" content=\"{$d}\" />\n"
-            . "    <meta name=\"twitter:image\" content=\"{$img}\" />\n";
+            . "    <meta name=\"twitter:image\" content=\"{$img}\" />\n"
+            . "    <meta name=\"twitter:image:alt\" content=\"{$imgAlt}\" />\n";
 
         foreach ($meta['schemas'] as $schema) {
             $json = json_encode($schema, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
@@ -271,7 +303,7 @@ class SpaController extends Controller
         $html = preg_replace('/<title>.*?<\/title>/is', '', $html) ?? $html;
         $html = str_replace('</head>', $headTags . '  </head>', $html);
 
-        $response = response($html, 200)
+        $response = response($html, $httpStatus)
             ->header('Content-Type', 'text/html; charset=UTF-8')
             ->header('Cache-Control', 'no-store, no-cache, must-revalidate');
 
@@ -290,7 +322,7 @@ class SpaController extends Controller
 
     public function robots(): Response
     {
-        $baseUrl = rtrim(config('app.url', url('/')), '/');
+        $baseUrl = rtrim((string) config('haru.storefront_url', config('app.url', url('/'))), '/');
         // Never block noindex pages in robots.txt so crawlers can read the noindex directive.
         $lines = "User-agent: *\nAllow: /\nSitemap: {$baseUrl}/sitemap.xml\n";
 
