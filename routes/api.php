@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\V1\AdminResearchController;
 use App\Http\Controllers\Api\V1\AdminUiController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CatalogController;
+use App\Http\Controllers\Api\V1\MetricsController;
 use App\Http\Controllers\Api\V1\OrderController;
 use Illuminate\Support\Facades\Route;
 
@@ -22,6 +23,7 @@ Route::prefix('v1')->middleware('e2ee')->group(function () {
     Route::get('/blog', [AdminJournalController::class, 'publicIndex']);
     Route::get('/blog/{slug}', [AdminJournalController::class, 'publicShow']);
     Route::post('/blog/{slug}/event', [AdminJournalController::class, 'recordEvent'])->middleware('throttle:30,1');
+    Route::post('/metrics/hit', [MetricsController::class, 'recordHit'])->middleware('throttle:60,1');
     Route::get('/products/{slug}', [CatalogController::class, 'showProduct']);
     Route::get('/previews/{slug}/{page}', [CatalogController::class, 'preview']);
     Route::post('/freebies/{slug}/unlock', [CatalogController::class, 'unlockFreebie'])->middleware('throttle:20,1');
@@ -78,6 +80,7 @@ Route::prefix('v1')->middleware('e2ee')->group(function () {
     Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function () {
         Route::get('/overview', [AdminController::class, 'overview']);
         Route::get('/analytics', [AdminController::class, 'analytics']);
+        Route::get('/metrics/seo-performance', [MetricsController::class, 'summary']);
 
         // Products & Uploads
         Route::post('/products', [AdminProductController::class, 'store']);

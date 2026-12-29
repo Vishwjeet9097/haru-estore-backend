@@ -17,25 +17,41 @@ class SitemapGenerator
 
         $staticPaths = [
             '/', '/shop', '/kids-learning', '/freebies', '/journal',
+            '/category/planners', '/category/calendars-2027', '/category/kids-learning', '/category/ebooks',
             '/faq', '/about', '/contact', '/terms', '/privacy',
-            '/digital-delivery', '/refund',
+            '/digital-delivery', '/refund', '/licence',
         ];
         $noindexSlugs = SeoEntry::where('noindex', true)->pluck('slug')->all();
 
-        $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
+        $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:image=\"http://www.google.com/schemas/sitemap-image/1.1\">\n";
         foreach ($staticPaths as $u) {
             if (in_array($u, $noindexSlugs, true)) {
                 continue;
             }
             $xml .= "  <url><loc>" . e($baseUrl . $u) . "</loc><lastmod>{$today}</lastmod></url>\n";
         }
-        foreach (Product::where('active', true)->where('publish_status', 'published')->get(['slug', 'updated_at']) as $p) {
+        foreach (Product::where('active', true)->where('publish_status', 'published')->get(['slug', 'title', 'image_url', 'gallery_urls', 'updated_at']) as $p) {
             $mod = $p->updated_at ? $p->updated_at->toDateString() : $today;
-            $xml .= "  <url><loc>" . e($baseUrl . "/product/{$p->slug}") . "</loc><lastmod>{$mod}</lastmod></url>\n";
+            $xml .= "  <url>\n    <loc>" . e($baseUrl . "/product/{$p->slug}") . "</loc>\n    <lastmod>{$mod}</lastmod>\n";
+            $imgs = array_filter(array_unique(array_merge([$p->image_url], is_array($p->gallery_urls) ? $p->gallery_urls : [])));
+            foreach ($imgs as $rawImg) {
+                $abs = str_starts_with((string) $rawImg, 'http')
+                    ? (string) $rawImg
+                    : $baseUrl . '/' . ltrim((string) $rawImg, '/');
+                $xml .= "    <image:image><image:loc>" . e($abs) . "</image:loc><image:title>" . e($p->title) . "</image:title></image:image>\n";
+            }
+            $xml .= "  </url>\n";
         }
-        foreach (JournalPost::where('published', true)->get(['slug', 'updated_at']) as $post) {
+        foreach (JournalPost::where('published', true)->get(['slug', 'title', 'image_url', 'updated_at']) as $post) {
             $mod = $post->updated_at ? $post->updated_at->toDateString() : $today;
-            $xml .= "  <url><loc>" . e($baseUrl . "/journal/{$post->slug}") . "</loc><lastmod>{$mod}</lastmod></url>\n";
+            $xml .= "  <url>\n    <loc>" . e($baseUrl . "/journal/{$post->slug}") . "</loc>\n    <lastmod>{$mod}</lastmod>\n";
+            if (! empty($post->image_url)) {
+                $abs = str_starts_with((string) $post->image_url, 'http')
+                    ? (string) $post->image_url
+                    : $baseUrl . '/' . ltrim((string) $post->image_url, '/');
+                $xml .= "    <image:image><image:loc>" . e($abs) . "</image:loc><image:title>" . e($post->title) . "</image:title></image:image>\n";
+            }
+            $xml .= "  </url>\n";
         }
         $xml .= "</urlset>\n";
 

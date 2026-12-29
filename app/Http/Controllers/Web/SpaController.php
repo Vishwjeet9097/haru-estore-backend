@@ -95,12 +95,12 @@ class SpaController extends Controller
 
         $meta = [
             'title' => "{$siteName} | Digital Planners, 2027 Calendars & Printables",
-            'description' => "Cute digital planners, 2027 calendars, kids' learning printables and e-books. Instant PDF download from {$siteName}.",
+            'description' => "Shop cute digital planners, 2027 calendars, kids' printables and e-books from {$siteName}. Instant PDF downloads for home and tablet.",
             'canonical' => $baseUrl . ($path === '/' ? '/' : $path),
             'ogImage' => $defaultOg,
             'ogImageAlt' => $defaultOgAlt,
             'ogType' => 'website',
-            'robots' => $isNoIndex ? 'noindex, nofollow' : 'index, follow',
+            'robots' => $isNoIndex ? 'noindex, nofollow' : 'index, follow, max-image-preview:large',
             'schemas' => [],
         ];
 
@@ -117,6 +117,7 @@ class SpaController extends Controller
                 '@context' => 'https://schema.org',
                 '@type' => 'WebSite',
                 'name' => $siteName,
+                'alternateName' => 'VishuEStore',
                 'url' => $baseUrl . '/',
                 'potentialAction' => [
                     '@type' => 'SearchAction',
@@ -142,14 +143,49 @@ class SpaController extends Controller
                 }
 
                 $price = $product->effectivePrice();
+                $galleryUrls = is_array($product->gallery_urls) ? $product->gallery_urls : [];
+                $imageObjects = [];
+                $seenImgs = [];
+                foreach (array_filter(array_merge([$product->image_url], $galleryUrls)) as $idx => $rawImg) {
+                    $abs = str_starts_with((string) $rawImg, 'http')
+                        ? (string) $rawImg
+                        : $baseUrl . '/' . ltrim((string) $rawImg, '/');
+                    if (isset($seenImgs[$abs])) {
+                        continue;
+                    }
+                    $seenImgs[$abs] = true;
+                    $imageObjects[] = [
+                        '@type' => 'ImageObject',
+                        'contentURL' => $abs,
+                        'thumbnail' => $abs,
+                        'author' => $siteName,
+                        'description' => $idx === 0
+                            ? $meta['ogImageAlt']
+                            : "{$product->title} — inside preview page {$idx} | {$siteName}",
+                    ];
+                }
+                if (empty($imageObjects)) {
+                    $imageObjects[] = [
+                        '@type' => 'ImageObject',
+                        'contentURL' => $meta['ogImage'],
+                        'thumbnail' => $meta['ogImage'],
+                        'author' => $siteName,
+                        'description' => $meta['ogImageAlt'],
+                    ];
+                }
+
                 $productSchema = [
                     '@context' => 'https://schema.org',
                     '@type' => 'Product',
                     'name' => $product->title,
                     'description' => mb_substr(strip_tags((string) $meta['description']), 0, 300),
-                    'image' => [$meta['ogImage']],
+                    'image' => $imageObjects,
                     'sku' => $product->external_id,
-                    'brand' => ['@type' => 'Brand', 'name' => $siteName],
+                    'brand' => [
+                        '@type' => 'Brand',
+                        'name' => $siteName,
+                        'logo' => $baseUrl . '/icon-512.png',
+                    ],
                     'category' => $product->category,
                     'url' => $meta['canonical'],
                     'offers' => [
@@ -158,10 +194,26 @@ class SpaController extends Controller
                         'priceCurrency' => 'INR',
                         'price' => (string) $price,
                         'availability' => 'https://schema.org/InStock',
+                        'shippingDetails' => [
+                            '@type' => 'OfferShippingDetails',
+                            'shippingRate' => [
+                                '@type' => 'MonetaryAmount',
+                                'value' => 0,
+                                'currency' => 'INR',
+                            ],
+                        ],
+                        'hasMerchantReturnPolicy' => [
+                            '@type' => 'MerchantReturnPolicy',
+                            'applicableCountry' => ['IN', 'US', 'CA', 'DE'],
+                            'returnPolicyCategory' => 'https://schema.org/MerchantReturnFiniteReturnWindow',
+                            'merchantReturnDays' => 7,
+                            'returnMethod' => 'https://schema.org/ReturnByMail',
+                            'returnFees' => 'https://schema.org/FreeReturn',
+                        ],
                     ],
                 ];
 
-                // Ratings strictly from real approved reviews only
+                // Ratings & individual reviews strictly from real approved reviews only
                 $approvedCount = $product->reviews->count();
                 if ($approvedCount > 0) {
                     $avg = round((float) $product->reviews->avg('rating'), 2);
@@ -170,6 +222,19 @@ class SpaController extends Controller
                         'ratingValue' => (string) $avg,
                         'reviewCount' => (string) $approvedCount,
                     ];
+                    $productSchema['review'] = $product->reviews->take(10)->map(static fn ($r) => [
+                        '@type' => 'Review',
+                        'reviewRating' => [
+                            '@type' => 'Rating',
+                            'ratingValue' => (string) $r->rating,
+                            'bestRating' => '5',
+                        ],
+                        'author' => [
+                            '@type' => 'Person',
+                            'name' => (string) ($r->author ?: 'Verified Buyer'),
+                        ],
+                        'reviewBody' => mb_substr(strip_tags((string) $r->comment), 0, 500),
+                    ])->values()->all();
                 }
 
                 $meta['schemas'][] = $productSchema;
@@ -180,6 +245,36 @@ class SpaController extends Controller
                         ['@type' => 'ListItem', 'position' => 1, 'name' => 'Home', 'item' => $baseUrl . '/'],
                         ['@type' => 'ListItem', 'position' => 2, 'name' => 'Shop', 'item' => $baseUrl . '/shop'],
                         ['@type' => 'ListItem', 'position' => 3, 'name' => $product->title, 'item' => $meta['canonical']],
+                    ],
+                ];
+                $meta['schemas'][] = [
+                    '@context' => 'https://schema.org',
+                    '@type' => 'FAQPage',
+                    'mainEntity' => [
+                        [
+                            '@type' => 'Question',
+                            'name' => "How do I receive {$product->title}?",
+                            'acceptedAnswer' => [
+                                '@type' => 'Answer',
+                                'text' => 'This is a 100% digital download. Immediately after payment confirmation, your signed PDF download links appear on the confirmation screen, in Account > Downloads, and in your order email with zero shipping charges.',
+                            ],
+                        ],
+                        [
+                            '@type' => 'Question',
+                            'name' => 'Can I print or use this on a tablet?',
+                            'acceptedAnswer' => [
+                                '@type' => 'Answer',
+                                'text' => 'Yes. All Vishu eStore PDFs are designed for easy home printing and digital annotation on tablets (iPad/GoodNotes, Android, and PDF readers).',
+                            ],
+                        ],
+                        [
+                            '@type' => 'Question',
+                            'name' => 'Can I resell or share the files I purchase?',
+                            'acceptedAnswer' => [
+                                '@type' => 'Answer',
+                                'text' => 'No. Digital files from Vishu eStore are for personal, family, or single-classroom use only and may not be resold, redistributed, or uploaded publicly.',
+                            ],
+                        ],
                     ],
                 ];
             } else {

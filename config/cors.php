@@ -23,8 +23,6 @@ return [
         $appUrl,
         'https://vishuestore.com',
         'https://www.vishuestore.com',
-        'https://vishuestore.in',
-        'https://www.vishuestore.in',
         'https://backend.vishuestore.com',
         'http://localhost:3000',
         'http://127.0.0.1:3000',
